@@ -135,3 +135,26 @@ fn given_a_line_that_was_taken_back_when_control_r_arrives_then_the_line_goes_aw
         "putting the line forward again did nothing"
     );
 }
+
+#[rstest]
+fn given_a_line_when_capital_v_arrives_then_the_whole_line_is_marked_and_the_next_one_joins_it() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('V')), Outcome::Handled);
+    assert_eq!(vim.mode(), Mode::VisualLine);
+    assert_eq!(
+        buffer.selection(),
+        Some((0, 4)),
+        "V did not mark the line to its break"
+    );
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    assert_eq!(
+        buffer.selection(),
+        Some((0, 8)),
+        "moving down did not take the next line into the mark"
+    );
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    assert_eq!(buffer.text(), "three", "the marked lines were not taken");
+    assert_eq!(vim.mode(), Mode::Normal);
+}

@@ -2,12 +2,24 @@
 //! operators take the line or the marked words.
 
 use pearl_text::{Buffer, Command, Key, Outcome};
-use pearl_vim::{Mode, Vim};
+use pearl_vim::{Mode, Register, Vim};
 use rstest::rstest;
 
 fn press(vim: &mut Vim, buffer: &mut Buffer, key: Key) -> Outcome {
     let map = vim.map();
     vim.handle(key, buffer, &map)
+}
+
+/// What the register the story names holds, if it holds anything.
+fn register(vim: &Vim, name: char) -> Option<&str> {
+    vim.registers().get(&name).and_then(Register::text)
+}
+
+/// Type a string of keys that need no modifiers.
+fn keys(vim: &mut Vim, buffer: &mut Buffer, typed: &str) {
+    for c in typed.chars() {
+        press(vim, buffer, Key::ch(c));
+    }
 }
 
 #[rstest]
@@ -33,7 +45,7 @@ fn given_normal_mode_when_dd_arrives_then_the_line_is_gone_and_in_the_register()
     assert_eq!(vim.pending(), Some('d'), "d did not wait for its target");
     press(&mut vim, &mut buffer, Key::ch('d'));
     assert_eq!(buffer.text(), "first\nthird");
-    assert_eq!(vim.register(), "second\n");
+    assert_eq!(register(&vim, '"'), Some("second\n"));
 }
 
 #[rstest]
@@ -46,7 +58,7 @@ fn given_marked_words_when_y_arrives_then_they_are_copied_and_the_mode_is_normal
     assert_eq!(vim.mode(), Mode::Visual);
     press(&mut vim, &mut buffer, Key::ch('w'));
     press(&mut vim, &mut buffer, Key::ch('y'));
-    assert_eq!(vim.register(), "two ");
+    assert_eq!(register(&vim, '"'), Some("two "));
     assert_eq!(buffer.text(), "one two three", "y took the words away");
     assert_eq!(vim.mode(), Mode::Normal);
 }
@@ -157,4 +169,74 @@ fn given_a_line_when_capital_v_arrives_then_the_whole_line_is_marked_and_the_nex
     press(&mut vim, &mut buffer, Key::ch('d'));
     assert_eq!(buffer.text(), "three", "the marked lines were not taken");
     assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_line_that_was_copied_when_p_arrives_then_it_opens_a_line_of_its_own() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(4); // the middle line
+    keys(&mut vim, &mut buffer, "yyp");
+    assert_eq!(
+        buffer.text(),
+        "one\ntwo\ntwo\nthree",
+        "p put the line inside the line it came from, not below it"
+    );
+}
+
+#[rstest]
+fn given_a_line_copied_on_the_last_line_when_p_arrives_then_it_opens_one_below() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "yyGp");
+    assert_eq!(buffer.text(), "one\ntwo\nthree\none\n");
+}
+
+#[rstest]
+fn given_a_line_copied_into_a_register_when_it_is_put_back_from_it_then_the_unnamed_one_is_still_empty() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "\"ayy");
+    assert_eq!(register(&vim, 'a'), Some("one\n"), "a does not hold the line");
+    assert_eq!(register(&vim, '"'), None, "the unnamed register was written too");
+    keys(&mut vim, &mut buffer, "j\"ap");
+    assert_eq!(buffer.text(), "one\ntwo\none\n");
+}
+
+#[rstest]
+fn given_marked_words_when_they_are_put_back_then_they_go_in_at_the_caret_as_words() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "vlly");
+    assert_eq!(register(&vim, '"'), Some("on"));
+    keys(&mut vim, &mut buffer, "p");
+    assert_eq!(buffer.text(), "onone", "the words did not go in at the caret");
+}
+
+#[rstest]
+fn given_a_line_that_was_copied_when_capital_p_arrives_then_it_opens_above_the_line() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "yyjP");
+    assert_eq!(buffer.text(), "one\none\ntwo\nthree");
+}
+
+#[rstest]
+fn given_a_character_that_was_erased_when_p_arrives_then_the_unnamed_register_holds_it() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "x");
+    assert_eq!(buffer.text(), "ne");
+    assert_eq!(
+        register(&vim, '"'),
+        Some("o"),
+        "a motion's kill did not reach the unnamed register"
+    );
+    keys(&mut vim, &mut buffer, "p");
+    assert_eq!(buffer.text(), "one", "p did not put the erased character back");
 }

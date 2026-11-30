@@ -114,3 +114,24 @@ fn given_the_vim_help_when_it_is_read_then_it_names_the_modes_and_their_keys() {
         "a row has no sentence"
     );
 }
+
+#[rstest]
+fn given_a_line_that_was_taken_back_when_control_r_arrives_then_the_line_goes_away_again() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    assert_eq!(buffer.text(), "two");
+    press(&mut vim, &mut buffer, Key::ch('u'));
+    assert_eq!(buffer.text(), "one\ntwo", "the undo did not take it back");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('r').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(
+        buffer.text(),
+        "two",
+        "putting the line forward again did nothing"
+    );
+}

@@ -263,7 +263,7 @@ pub fn insert() -> KeyMap {
     map
 }
 
-/// Normal mode: the motions, the operators, the modes and one undo.
+/// Normal mode: the motions, the operators, the modes, undo and redo.
 pub fn normal() -> KeyMap {
     let mut map = KeyMap::new();
     for (key, command) in [
@@ -279,6 +279,7 @@ pub fn normal() -> KeyMap {
         (Key::ch('v'), Command::Visual),
         (Key::ch('x'), Command::Delete),
         (Key::ch('u'), Command::Undo),
+        (Key::ch('r').ctrl(), Command::Redo),
         (Key::ch('p'), Command::Yank),
         (Key::ch('i'), Command::InsertMode),
         (Key::ch('a'), Command::Append),
@@ -328,6 +329,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("p", "put back what was taken"),
         ("v", "pick the words a motion crosses"),
         ("u", "undo"),
+        ("C-r", "put back what undo took"),
         (
             "C-j",
             "break the line, where the terminal tells it from C-m",

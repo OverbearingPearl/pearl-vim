@@ -22,6 +22,12 @@ is the unnamed one.
 The buffer it edits is `pearl-text`'s; the terminal that shows it belongs to
 whoever drives this crate.
 
+Vim's words are not the plain field's words: `w`, `b` and `e` treat a run
+of letters, digits and underscores as one word and a run of any other
+non-blank as another, which is why they live in this crate and not in
+`pearl-text`. `d3w` works as it does there: a number between the operator
+and its target is the target's count.
+
 ## Versions
 
 `0.1.0` is the first release, and the shape is meant to hold. A `0.1.x`

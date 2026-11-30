@@ -104,6 +104,8 @@ enum Pending {
     Named(char),
     /// `q`, waiting for the register a macro is recorded into.
     Record,
+    /// `r`'s letter: the key after it is the character to write.
+    Replace,
     /// `@`, waiting for the register to play.
     Play,
 }
@@ -190,6 +192,7 @@ impl Vim {
     pub fn pending(&self) -> Option<char> {
         match self.pending {
             Some(Pending::Prefix { key, .. }) => Some(key),
+            Some(Pending::Replace) => Some('r'),
             _ => None,
         }
     }
@@ -270,6 +273,10 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Named(name) => self.command(key, buffer, map, Some(name)),
+            Pending::Replace => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => self.replace(c, buffer),
+                _ => Outcome::Ignored,
+            },
             Pending::Record => match key.code {
                 Code::Char(name) if !key.ctrl && !key.alt => self.record(name),
                 _ => Outcome::Ignored,
@@ -387,6 +394,17 @@ impl Vim {
                 buffer.set_caret(cursor);
             }
         }
+        // Vim's own verbs and motions: `w`, `b` and `e` count words the way
+        // vim counts them, not the way the plain field does, and `J`, `r`,
+        // `~`, `s`, `D` and `C` are verbs the buffer's vocabulary has no name
+        // for. They are answered here, in the style that means them.
+        if let Some(outcome) = self.own(key, buffer, named) {
+            if self.mode == Mode::VisualLine {
+                self.cursor = Some(buffer.caret());
+                self.mark_lines(buffer);
+            }
+            return outcome;
+        }
         if let Some(command) = map.on(key) {
             let outcome = self.run(command, buffer, named, map);
             if self.mode == Mode::VisualLine
@@ -411,6 +429,19 @@ impl Vim {
         key: Key,
         buffer: &mut Buffer,
     ) -> Outcome {
+        // `d3w`: a number between the verb and its target is the verb's own
+        // count, so the sequence keeps waiting for the target.
+        if let Code::Char(digit @ '0'..='9') = key.code {
+            if !key.ctrl && !key.alt {
+                let value = digit.to_digit(10).unwrap_or(0);
+                self.count = self.count.saturating_mul(10).saturating_add(value as usize);
+                self.pending = Some(Pending::Prefix {
+                    key: prefix,
+                    named,
+                });
+                return Outcome::Handled;
+            }
+        }
         match (prefix, key.code) {
             ('g', Code::Char('g')) => {
                 buffer.first();
@@ -419,11 +450,231 @@ impl Vim {
             (prefix @ ('d' | 'c' | 'y'), Code::Char(c)) if c == prefix => {
                 self.take_line(prefix, buffer, named)
             }
-            (verb @ ('d' | 'c' | 'y'), _) if self.mode == Mode::Visual => {
-                self.take_line(verb, buffer, named)
+            (verb @ ('d' | 'c' | 'y'), Code::Char(c)) => {
+                let motion = match c {
+                    'w' => Some(Motion::Word),
+                    'b' => Some(Motion::WordBack),
+                    'e' => Some(Motion::WordEnd),
+                    '$' => Some(Motion::LineEnd),
+                    '^' => Some(Motion::FirstNonBlank),
+                    '0' => Some(Motion::LineStart),
+                    _ => None,
+                };
+                match motion {
+                    Some(motion) => self.take_motion(verb, buffer, named, motion),
+                    None if self.mode == Mode::Visual => self.take_line(verb, buffer, named),
+                    None => Outcome::Ignored,
+                }
             }
             _ => Outcome::Ignored,
         }
+    }
+
+    /// The keys vim answers that the buffer's vocabulary does not name.
+    fn own(&mut self, key: Key, buffer: &mut Buffer, named: Option<char>) -> Option<Outcome> {
+        if key.ctrl || key.alt {
+            return None;
+        }
+        let Code::Char(c) = key.code else {
+            return None;
+        };
+        let motion = match c {
+            'w' => Some(Motion::Word),
+            'b' => Some(Motion::WordBack),
+            'e' => Some(Motion::WordEnd),
+            '^' => Some(Motion::FirstNonBlank),
+            _ => None,
+        };
+        if let Some(motion) = motion {
+            let times = self.take_count();
+            // Setting the caret by hand drops a mark, and a motion in visual
+            // mode is the mark's other end: it is put back where it was. The
+            // mark itself, not the selection: a mark just made has no range
+            // yet, and `v` then `w` is what gives it one.
+            let mark = buffer.mark();
+            let mut at = buffer.caret();
+            for _ in 0..times {
+                let chars: Vec<char> = buffer.text().chars().collect();
+                at = motion.at(&chars, at);
+            }
+            buffer.set_caret(at);
+            if let Some(mark) = mark {
+                buffer.set_mark(mark);
+            }
+            return Some(Outcome::Handled);
+        }
+        Some(match c {
+            'J' => self.join(buffer),
+            '~' => self.toggle_case(buffer),
+            's' => self.substitute(buffer, named),
+            'D' => self.take_to_line_end(buffer, named, false),
+            'C' => self.take_to_line_end(buffer, named, true),
+            'r' => {
+                self.pending = Some(Pending::Replace);
+                Outcome::Handled
+            }
+            _ => return None,
+        })
+    }
+
+    /// `r{char}`: write the character under the caret, and as many after it as
+    /// the count says, without leaving normal mode.
+    fn replace(&mut self, c: char, buffer: &mut Buffer) -> Outcome {
+        let times = self.take_count();
+        let at = buffer.caret();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let mut end = at;
+        while end < chars.len() && end - at < times && chars[end] != '\n' {
+            end += 1;
+        }
+        if end == at {
+            return Outcome::Ignored;
+        }
+        buffer.cut(at, end);
+        buffer.set_caret(at);
+        buffer.insert(&c.to_string().repeat(end - at));
+        buffer.set_caret(at);
+        Outcome::Handled
+    }
+
+    /// `s`: take the characters under the caret and start writing in their
+    /// place, which is `x` and `i` in one key.
+    fn substitute(&mut self, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+        let times = self.take_count();
+        let at = buffer.caret();
+        let end = (at + times).min(buffer.len_chars());
+        let text = buffer.cut(at, end);
+        buffer.set_caret(at);
+        if !text.is_empty() {
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text,
+                    linewise: false,
+                },
+            );
+        }
+        self.mode = Mode::Insert;
+        Outcome::Handled
+    }
+
+    /// `J`: the next line joins this one, its indent gone and one space in its
+    /// place, unless this line already ends in a space.
+    fn join(&mut self, buffer: &mut Buffer) -> Outcome {
+        let (_, to) = buffer.line_range(buffer.caret());
+        let chars: Vec<char> = buffer.text().chars().collect();
+        if to == 0 || to > chars.len() || chars.get(to - 1) != Some(&'\n') {
+            return Outcome::Ignored;
+        }
+        let mut end = to;
+        while end < chars.len() && (chars[end] == ' ' || chars[end] == '\t') {
+            end += 1;
+        }
+        let from = to - 1;
+        let space = if from > 0 && chars[from - 1] == ' ' || end >= chars.len() {
+            ""
+        } else {
+            " "
+        };
+        buffer.cut(from, end);
+        buffer.set_caret(from);
+        buffer.insert(space);
+        buffer.set_caret(from + space.chars().count());
+        Outcome::Handled
+    }
+
+    /// `~`: the character's case turns over and the caret moves past it.
+    fn toggle_case(&mut self, buffer: &mut Buffer) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let at = buffer.caret();
+            let Some(c) = chars.get(at).copied() else {
+                break;
+            };
+            if c == '\n' {
+                break;
+            }
+            let turned: String = if c.is_uppercase() {
+                c.to_lowercase().collect()
+            } else {
+                c.to_uppercase().collect()
+            };
+            buffer.cut(at, at + 1);
+            buffer.set_caret(at);
+            buffer.insert(&turned);
+            buffer.set_caret(at + 1);
+            outcome = Outcome::Handled;
+        }
+        outcome
+    }
+
+    /// `D` and `C`: the words after the caret go, into the register, and `C`
+    /// leaves the mode writing where they were.
+    fn take_to_line_end(
+        &mut self,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        then: bool,
+    ) -> Outcome {
+        let text = buffer.kill_to_end();
+        if !text.is_empty() {
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text,
+                    linewise: false,
+                },
+            );
+        }
+        if then {
+            self.mode = Mode::Insert;
+        }
+        Outcome::Handled
+    }
+
+    /// `dw`, `cw`, `yw`, `d$` and the rest: one operator, one motion, and a
+    /// count that asks for the motion again.
+    fn take_motion(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        motion: Motion,
+    ) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let caret = buffer.caret();
+            let to = motion.at(&chars, caret);
+            let (from, to) = (caret.min(to), caret.max(to));
+            if from == to {
+                break;
+            }
+            let text = match verb {
+                'y' => chars[from..to].iter().collect::<String>(),
+                _ => buffer.cut(from, to),
+            };
+            if verb == 'y' {
+                buffer.clear_mark();
+            }
+            buffer.set_caret(from);
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text,
+                    linewise: false,
+                },
+            );
+            outcome = Outcome::Handled;
+            if verb == 'c' {
+                self.mode = Mode::Insert;
+                break;
+            }
+        }
+        outcome
     }
 
     /// `dd`, `cc`, `yy`: the marked words when one is marked, the line the
@@ -455,6 +706,18 @@ impl Vim {
     ) -> Outcome {
         let range = if self.mode == Mode::VisualLine {
             self.marked_lines(buffer)
+        } else if self.mode == Mode::Visual {
+            // Vim selects the letter under the caret as soon as a mark is
+            // made, so a mark that has not moved yet is one letter, not none.
+            let caret = self.cursor.unwrap_or_else(|| buffer.caret());
+            let anchor = buffer.mark().unwrap_or(caret);
+            let (from, to) = (anchor.min(caret), anchor.max(caret));
+            let to = if from == to {
+                (from + 1).min(buffer.len_chars())
+            } else {
+                to
+            };
+            Some((from, to))
         } else {
             buffer.selection()
         }
@@ -747,6 +1010,111 @@ impl Vim {
     }
 }
 
+/// A target a verb takes. Vim's words are not the plain field's words: a run
+/// of letters, digits and underscores is one, a run of any other non-blank is
+/// another, and the blanks between them are none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Motion {
+    Word,
+    WordBack,
+    WordEnd,
+    LineStart,
+    LineEnd,
+    FirstNonBlank,
+}
+
+impl Motion {
+    fn at(self, chars: &[char], from: usize) -> usize {
+        let len = chars.len();
+        let from = from.min(len);
+        match self {
+            Motion::Word => {
+                let mut at = from;
+                if at < len && class(chars[at]) != 0 {
+                    let start = class(chars[at]);
+                    while at < len && class(chars[at]) == start {
+                        at += 1;
+                    }
+                }
+                while at < len && class(chars[at]) == 0 {
+                    at += 1;
+                }
+                at
+            }
+            Motion::WordBack => {
+                if from == 0 {
+                    return 0;
+                }
+                let mut at = from - 1;
+                while at > 0 && class(chars[at]) == 0 {
+                    at -= 1;
+                }
+                let start = class(chars[at]);
+                while at > 0 && class(chars[at - 1]) == start {
+                    at -= 1;
+                }
+                at
+            }
+            Motion::WordEnd => {
+                if len == 0 {
+                    return 0;
+                }
+                let mut at = from.min(len - 1);
+                if class(chars[at]) != 0 {
+                    at += 1;
+                }
+                while at < len && class(chars[at]) == 0 {
+                    at += 1;
+                }
+                if at >= len {
+                    return len - 1;
+                }
+                let start = class(chars[at]);
+                while at + 1 < len && class(chars[at + 1]) == start {
+                    at += 1;
+                }
+                at
+            }
+            Motion::LineStart => line_start(chars, from),
+            Motion::LineEnd => line_end(chars, from),
+            Motion::FirstNonBlank => {
+                let mut at = line_start(chars, from);
+                while at < len && (chars[at] == ' ' || chars[at] == '\t') {
+                    at += 1;
+                }
+                at
+            }
+        }
+    }
+}
+
+/// Which of vim's three kinds a character belongs to: blank, word, or other.
+fn class(c: char) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
+    }
+}
+
+fn line_start(chars: &[char], from: usize) -> usize {
+    let mut at = from.min(chars.len());
+    while at > 0 && chars[at - 1] != '\n' {
+        at -= 1;
+    }
+    at
+}
+
+fn line_end(chars: &[char], from: usize) -> usize {
+    let mut at = from.min(chars.len());
+    while at < chars.len() && chars[at] != '\n' {
+        at += 1;
+    }
+    at
+}
+
 /// Insert mode: the keys a text field answers, and the way back out.
 pub fn insert() -> KeyMap {
     let mut map = KeyMap::new();
@@ -774,8 +1142,6 @@ pub fn normal() -> KeyMap {
         (Key::ch('l'), Command::Right),
         (Key::ch('j'), Command::Down),
         (Key::ch('k'), Command::Up),
-        (Key::ch('w'), Command::WordRight),
-        (Key::ch('b'), Command::WordLeft),
         (Key::ch('0'), Command::LineStart),
         (Key::ch('$'), Command::LineEnd),
         (Key::ch('G'), Command::End),
@@ -825,9 +1191,14 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("Esc", "stop writing"),
         ("h|j|k|l", "one character left, down, up, right"),
         (
-            "w|b|0|$",
-            "one word forward and back, the line's start and end",
+            "w|b|e|0|$|^",
+            "the next and last word, a word back, the line's start, end and first letter",
         ),
+        ("J", "join the next line onto this one"),
+        ("r{char}", "replace the character under the caret"),
+        ("~", "turn the character's case over"),
+        ("s", "erase under the caret and write there"),
+        ("D|C", "take the words to the line's end, and write after them"),
         ("gg|G", "the start and the end of the draft"),
         ("x|X", "erase under and before the caret"),
         ("dd|cc|yy", "take, change and copy the line"),

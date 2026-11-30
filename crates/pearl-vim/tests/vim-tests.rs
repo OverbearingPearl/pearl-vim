@@ -353,3 +353,168 @@ fn given_a_number_before_a_play_when_it_arrives_then_the_macro_runs_that_many_ti
         "3@a did not play the macro three times"
     );
 }
+
+#[rstest]
+fn given_a_word_when_e_arrives_then_the_caret_is_on_its_last_letter() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('e'));
+    assert_eq!(buffer.caret(), 2, "e did not stop at the end of the word");
+    press(&mut vim, &mut buffer, Key::ch('e'));
+    assert_eq!(buffer.caret(), 6, "the second e did not reach the next word");
+}
+
+#[rstest]
+fn given_a_word_when_a_number_before_e_arrives_then_the_caret_is_at_the_last_of_that_many() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('3'));
+    press(&mut vim, &mut buffer, Key::ch('e'));
+    assert_eq!(buffer.caret(), 12, "3e did not stop at the third word");
+}
+
+#[rstest]
+fn given_indented_words_when_caret_arrives_then_the_caret_is_on_the_first_letter() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("    one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(6);
+    press(&mut vim, &mut buffer, Key::ch('^'));
+    assert_eq!(buffer.caret(), 4, "^ did not stop at the first letter");
+}
+
+#[rstest]
+fn given_two_lines_when_capital_j_arrives_then_they_are_one_line_with_a_space() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('J'));
+    assert_eq!(buffer.text(), "one two\nthree");
+}
+
+#[rstest]
+fn given_a_letter_at_the_caret_when_r_arrives_then_the_next_key_replaces_it() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('r'));
+    assert_eq!(vim.pending(), Some('r'), "r did not wait for its letter");
+    press(&mut vim, &mut buffer, Key::ch('-'));
+    assert_eq!(buffer.text(), "-ne two");
+    assert_eq!(vim.mode(), Mode::Normal, "r left normal mode");
+}
+
+#[rstest]
+fn given_a_number_before_r_when_it_arrives_then_that_many_letters_are_replaced() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('3'));
+    press(&mut vim, &mut buffer, Key::ch('r'));
+    press(&mut vim, &mut buffer, Key::ch('-'));
+    assert_eq!(buffer.text(), "--- two");
+}
+
+#[rstest]
+fn given_a_lowercase_letter_when_tilde_arrives_then_it_is_upper_and_the_caret_moves_on() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('~'));
+    assert_eq!(buffer.text(), "One two");
+    assert_eq!(buffer.caret(), 1, "~ did not move past the letter");
+}
+
+#[rstest]
+fn given_a_letter_at_the_caret_when_s_arrives_then_it_is_gone_and_insert_mode_is_on() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('s'));
+    assert_eq!(vim.mode(), Mode::Insert);
+    assert_eq!(buffer.text(), "ne two");
+    assert_eq!(register(&vim, '"'), Some("o"));
+}
+
+#[rstest]
+fn given_words_after_the_caret_when_capital_d_arrives_then_the_line_ends_there() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('D'));
+    assert_eq!(buffer.text(), "one \nthree");
+    assert_eq!(register(&vim, '"'), Some("two"));
+}
+
+#[rstest]
+fn given_words_after_the_caret_when_capital_c_arrives_then_the_line_ends_there_and_insert_is_on() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('C'));
+    assert_eq!(buffer.text(), "one \nthree");
+    assert_eq!(vim.mode(), Mode::Insert);
+}
+
+#[rstest]
+fn given_two_words_when_dw_arrives_then_the_first_word_and_its_space_are_gone() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.text(), "two");
+    assert_eq!(register(&vim, '"'), Some("one "));
+}
+
+#[rstest]
+fn given_four_words_when_d_and_a_number_and_w_arrive_then_that_many_words_are_gone() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("a b c d");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    for c in "d3w".chars() {
+        press(&mut vim, &mut buffer, Key::ch(c));
+    }
+    assert_eq!(buffer.text(), "d", "d3w did not take three words");
+}
+
+#[rstest]
+fn given_punctuation_between_words_when_w_arrives_then_it_is_its_own_word() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("foo.bar baz");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 3, "w did not stop on the punctuation");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 4, "w did not stop on the word after it");
+}
+
+#[rstest]
+fn given_one_letter_marked_when_y_arrives_then_that_letter_is_copied() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v'));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    assert_eq!(
+        register(&vim, '"'),
+        Some("o"),
+        "a mark that has not moved is one letter, as in vim"
+    );
+    assert_eq!(vim.mode(), Mode::Normal);
+}

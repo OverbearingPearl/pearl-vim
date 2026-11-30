@@ -1,10 +1,16 @@
 //! vim --- Normal, Insert and Visual, and the verbs a paragraph is written
 //! with, as a state machine.
 //!
-//! Not the whole of Vim: no text objects, no `.`, no macros. What is here is
+//! Not the whole of Vim: no text objects, no `.`, no counts. What is here is
 //! the shape -- a mode decides what a key means, an operator takes a target,
 //! `u` takes back the last line -- because that shape is what a person's
 //! hands remember.
+//!
+//! `q{register}` records the keys that follow into a register and
+//! `@{register}` plays them back; `@@` plays the one played last. A replay
+//! ends where a command is meant for the host, and a register that plays
+//! itself stops instead of running away: a macro that submits a task is a
+//! task nobody asked for.
 //!
 //! A register holds words and says whether they came from whole lines,
 //! because the two paste differently: `yy` then `p` opens a line, and `v`
@@ -22,6 +28,11 @@ use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Unreacha
 
 /// The register a verb uses when no `"` named one.
 const UNNAMED: char = '"';
+
+/// How deep a replay may nest. A macro that plays itself is a hang, and a
+/// stack the human did not ask for; vim reaches this by pressing `@a` inside
+/// `@a`, and so do we, once per turn of the recursion.
+const REPLAY_LIMIT: usize = 32;
 
 /// Which set of meanings the keys have.
 ///
@@ -49,13 +60,26 @@ pub enum Register {
     /// Words a verb took, and whether they came from whole lines: `p` after
     /// `yy` opens a line of its own, and `p` after a marked run does not.
     Words { text: String, linewise: bool },
+    /// Keys a macro recorded (`q{register}`), played by `@{register}` and by
+    /// a paste from the same register.
+    Keys(Vec<Key>),
 }
 
 impl Register {
-    /// The words, wherever the register keeps them.
+    /// The words, where the register keeps them. A macro's register holds
+    /// no words.
     pub fn text(&self) -> Option<&str> {
         match self {
             Register::Words { text, .. } => Some(text),
+            Register::Keys(_) => None,
+        }
+    }
+
+    /// The keys, where the register keeps them.
+    pub fn keys(&self) -> Option<&[Key]> {
+        match self {
+            Register::Keys(keys) => Some(keys),
+            Register::Words { .. } => None,
         }
     }
 
@@ -63,6 +87,7 @@ impl Register {
     pub fn linewise(&self) -> bool {
         match self {
             Register::Words { linewise, .. } => *linewise,
+            Register::Keys(_) => false,
         }
     }
 }
@@ -77,6 +102,10 @@ enum Pending {
     Name,
     /// `"a`, waiting for the verb to run against that register.
     Named(char),
+    /// `q`, waiting for the register a macro is recorded into.
+    Record,
+    /// `@`, waiting for the register to play.
+    Play,
 }
 
 /// Vim's state that a buffer does not hold: the mode, the sequence being
@@ -91,6 +120,12 @@ pub struct Vim {
     mode: Mode,
     pending: Option<Pending>,
     registers: BTreeMap<char, Register>,
+    /// The macro being recorded, and where it goes.
+    recording: Option<(char, Vec<Key>)>,
+    /// The register played last, for `@@`.
+    last_played: Option<char>,
+    /// How many replays are running, so a macro that plays itself stops.
+    depth: usize,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
     /// which no verb of this editor's wrote. It is mirrored into the unnamed
     /// register whenever it changes.
@@ -113,6 +148,9 @@ impl Vim {
             mode: Mode::Insert,
             pending: None,
             registers: BTreeMap::new(),
+            recording: None,
+            last_played: None,
+            depth: 0,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -130,10 +168,18 @@ impl Vim {
             mode,
             pending: None,
             registers: BTreeMap::new(),
+            recording: None,
+            last_played: None,
+            depth: 0,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
         }
+    }
+
+    /// Whether a macro is being recorded.
+    pub fn recording(&self) -> Option<char> {
+        self.recording.as_ref().map(|(name, _)| *name)
     }
 
     /// The key a two-key verb is waiting for, if one is.
@@ -159,6 +205,21 @@ impl Vim {
     }
 
     pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        // The `q` that stops a recording is not part of it, and neither is
+        // anything typed while a sequence is half-done: those keys are
+        // recorded below, in the order they were pressed.
+        if self.recording.is_some()
+            && self.pending.is_none()
+            && self.mode == Mode::Normal
+            && key.code == Code::Char('q')
+            && !key.ctrl
+            && !key.alt
+        {
+            return self.stop_recording();
+        }
+        if let Some((_, keys)) = self.recording.as_mut() {
+            keys.push(key);
+        }
         if let Some(pending) = self.pending.take() {
             return self.resume(pending, key, buffer, map);
         }
@@ -168,7 +229,7 @@ impl Vim {
                 return Outcome::Handled;
             }
             if let Some(command) = map.on(key) {
-                return self.run(command, buffer, None);
+                return self.run(command, buffer, None, map);
             }
             return match key.code {
                 Code::Char(c) if !key.ctrl && !key.alt => {
@@ -193,7 +254,67 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Named(name) => self.command(key, buffer, map, Some(name)),
+            Pending::Record => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => self.record(name),
+                _ => Outcome::Ignored,
+            },
+            Pending::Play => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer, map),
+                _ => Outcome::Ignored,
+            },
         }
+    }
+
+    /// Begin recording into a register. The keys start arriving with the next
+    /// one, which is why the `q` that started this was not recorded.
+    fn record(&mut self, name: char) -> Outcome {
+        self.recording = Some((name, Vec::new()));
+        Outcome::Handled
+    }
+
+    /// Stop recording and keep what was typed.
+    fn stop_recording(&mut self) -> Outcome {
+        let Some((name, keys)) = self.recording.take() else {
+            return Outcome::Ignored;
+        };
+        self.registers.insert(name, Register::Keys(keys));
+        Outcome::Handled
+    }
+
+    /// `@a`: play a register. `@@` plays the one played last.
+    fn play(&mut self, name: char, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        let name = if name == '@' {
+            match self.last_played {
+                Some(last) => last,
+                None => return Outcome::Ignored,
+            }
+        } else {
+            name
+        };
+        let Some(Register::Keys(keys)) = self.registers.get(&name).cloned() else {
+            return Outcome::Ignored;
+        };
+        self.last_played = Some(name);
+        self.replay(&keys, buffer, map)
+    }
+
+    /// Feed recorded keys back through the door they came in by. A command
+    /// meant for the host ends the replay: a macro that submits a task is a
+    /// task nobody asked for.
+    fn replay(&mut self, keys: &[Key], buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        if self.depth >= REPLAY_LIMIT {
+            return Outcome::Ignored;
+        }
+        self.depth += 1;
+        let mut outcome = Outcome::Ignored;
+        for key in keys {
+            outcome = self.handle(*key, buffer, map);
+            if matches!(outcome, Outcome::Host(_)) {
+                break;
+            }
+        }
+        self.depth -= 1;
+        outcome
     }
 
     /// A key that is neither a mode nor the second half of a sequence: `"`
@@ -209,6 +330,14 @@ impl Vim {
         if !key.ctrl && !key.alt {
             if let Code::Char('"') = key.code {
                 self.pending = Some(Pending::Name);
+                return Outcome::Handled;
+            }
+            if let Code::Char('q') = key.code {
+                self.pending = Some(Pending::Record);
+                return Outcome::Handled;
+            }
+            if let Code::Char('@') = key.code {
+                self.pending = Some(Pending::Play);
                 return Outcome::Handled;
             }
             if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y')) = key.code {
@@ -231,7 +360,7 @@ impl Vim {
             }
         }
         if let Some(command) = map.on(key) {
-            let outcome = self.run(command, buffer, named);
+            let outcome = self.run(command, buffer, named, map);
             if self.mode == Mode::VisualLine
                 && !matches!(
                     command,
@@ -352,10 +481,20 @@ impl Vim {
     /// `p` and `P`: the unnamed register's words, after the caret and before
     /// it. A linewise register opens a line, which on the last line of the
     /// buffer means a break of its own.
-    fn put(&mut self, before: bool, named: Option<char>, buffer: &mut Buffer) -> Outcome {
+    fn put(
+        &mut self,
+        before: bool,
+        named: Option<char>,
+        buffer: &mut Buffer,
+        map: &KeyMap,
+    ) -> Outcome {
         let name = named.unwrap_or(UNNAMED);
-        let Some(Register::Words { text, linewise }) = self.registers.get(&name).cloned() else {
-            return Outcome::Ignored;
+        let (text, linewise) = match self.registers.get(&name).cloned() {
+            // Vim plays a macro's register when it is pasted, and so does
+            // this: `"ap` and `@a` are the same thing to a hand.
+            Some(Register::Keys(_)) => return self.play(name, buffer, map),
+            Some(Register::Words { text, linewise }) => (text, linewise),
+            None => return Outcome::Ignored,
         };
         if text.is_empty() {
             return Outcome::Ignored;
@@ -412,7 +551,13 @@ impl Vim {
         self.line_anchor = None;
     }
 
-    fn run(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+    fn run(
+        &mut self,
+        command: Command,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        map: &KeyMap,
+    ) -> Outcome {
         match command {
             Command::Submit | Command::Leave => Outcome::Host(command),
             Command::Cancel => {
@@ -503,8 +648,8 @@ impl Vim {
                 self.take_character(true, buffer);
                 pearl_text::execute(command, buffer, &mut self.ring).unwrap_or(Outcome::Ignored)
             }
-            Command::Yank => self.put(false, named, buffer),
-            Command::PasteBefore => self.put(true, named, buffer),
+            Command::Yank => self.put(false, named, buffer, map),
+            Command::PasteBefore => self.put(true, named, buffer, map),
             Command::KillLine => self.take_line('d', buffer, named),
             Command::CopyLine => self.take_line('y', buffer, named),
             Command::ChangeLine => self.take_line('c', buffer, named),
@@ -615,6 +760,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("dd|cc|yy", "take, change and copy the line"),
         ("p|P", "put words back after and before the caret"),
         ("\"a-z", "copy into a register, and paste from it again"),
+        ("q{reg}", "record the keys that follow into a register"),
+        ("@{reg}|@@", "play a register, and the one played last"),
         ("v", "pick the words a motion crosses"),
         ("V", "mark whole lines"),
         ("u", "undo"),

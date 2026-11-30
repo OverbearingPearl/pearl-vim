@@ -3,16 +3,21 @@
 Normal, Insert and Visual, and the verbs a paragraph is written with, as a
 state machine.
 
-Not the whole of Vim: no text objects, no `.`, no macros. What is here is
+Not the whole of Vim: no text objects, no `.`, no counts. What is here is
 the shape -- a mode decides what a key means, an operator takes a target,
 `u` takes back the last line -- because that shape is what a person's hands
 remember.
 
+`q{register}` records keys and `@{register}` plays them; a replay stops where
+a command is meant for the host, because a macro that submits a task is a
+task nobody asked for.
+
 `Register` is an enum rather than a string because a vim register holds more
-than words: a macro is one too. For now it holds words and remembers whether
-they came from whole lines, which is the difference `p` acts on -- `yy` then
-`p` opens a line and a marked run then `p` goes in at the caret. `"` names
-the register a verb writes to or pastes from; `"` alone is the unnamed one.
+than words: it holds keys too. Words remember whether they came from whole
+lines, which is the difference `p` acts on -- `yy` then `p` opens a line and
+a marked run then `p` goes in at the caret. Keys are a macro, and pasting one
+plays it. `"` names the register a verb writes to or pastes from; `"` alone
+is the unnamed one.
 
 The buffer it edits is `pearl-text`'s; the terminal that shows it belongs to
 whoever drives this crate.

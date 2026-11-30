@@ -15,7 +15,7 @@ fn register(vim: &Vim, name: char) -> Option<&str> {
     vim.registers().get(&name).and_then(Register::text)
 }
 
-/// Type a string of keys that need no modifiers.
+/// Type the keys a story writes as characters.
 fn keys(vim: &mut Vim, buffer: &mut Buffer, typed: &str) {
     for c in typed.chars() {
         press(vim, buffer, Key::ch(c));
@@ -239,4 +239,79 @@ fn given_a_character_that_was_erased_when_p_arrives_then_the_unnamed_register_ho
     );
     keys(&mut vim, &mut buffer, "p");
     assert_eq!(buffer.text(), "one", "p did not put the erased character back");
+}
+
+#[rstest]
+fn given_a_macro_that_was_recorded_when_it_is_played_then_it_writes_the_same_words_again() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    // q a : record into a.  A ! : append at the line's end.  Esc q : stop.
+    keys(&mut vim, &mut buffer, "qaA!");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "q");
+    assert_eq!(buffer.text(), "one!");
+    let recorded = vim.registers().get(&'a');
+    assert!(
+        matches!(recorded, Some(Register::Keys(keys)) if keys.len() == 3),
+        "the macro did not hold the three keys between q and q: {recorded:?}"
+    );
+
+    keys(&mut vim, &mut buffer, "@a");
+    assert_eq!(buffer.text(), "one!!");
+    keys(&mut vim, &mut buffer, "@@");
+    assert_eq!(
+        buffer.text(),
+        "one!!!",
+        "@@ did not replay the register last played"
+    );
+}
+
+#[rstest]
+fn given_a_macro_that_ends_in_a_host_command_when_it_is_played_then_the_macro_stops_there() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    // q b : record into b.  Esc : a command meant for the host.  q : stop.
+    keys(&mut vim, &mut buffer, "qb");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "q");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('@')),
+        Outcome::Handled,
+        "@ did not wait for its register"
+    );
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('b')),
+        Outcome::Host(Command::Cancel),
+        "the macro ran past a command meant for the host"
+    );
+}
+
+#[rstest]
+fn given_a_macro_that_plays_itself_when_it_is_played_then_it_stops_instead_of_running_forever() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    // q c : record into c.  @ c : replay itself when played.  q : stop.
+    keys(&mut vim, &mut buffer, "qc@cq");
+    keys(&mut vim, &mut buffer, "@c");
+    assert_eq!(
+        buffer.text(),
+        "one",
+        "a macro that plays itself ran away with the buffer"
+    );
+}
+
+#[rstest]
+fn given_a_macro_in_a_register_when_it_is_pasted_then_it_plays_like_a_replay() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    keys(&mut vim, &mut buffer, "qaA!");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "q");
+    assert_eq!(buffer.text(), "one!");
+    keys(&mut vim, &mut buffer, "\"ap");
+    assert_eq!(
+        buffer.text(),
+        "one!!",
+        "a paste from a macro's register did not play it"
+    );
 }

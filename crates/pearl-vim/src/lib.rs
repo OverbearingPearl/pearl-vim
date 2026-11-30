@@ -126,6 +126,8 @@ pub struct Vim {
     last_played: Option<char>,
     /// How many replays are running, so a macro that plays itself stops.
     depth: usize,
+    /// The number typed before a command, which repeats it. `0` is nothing.
+    count: usize,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
     /// which no verb of this editor's wrote. It is mirrored into the unnamed
     /// register whenever it changes.
@@ -151,6 +153,7 @@ impl Vim {
             recording: None,
             last_played: None,
             depth: 0,
+            count: 0,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -171,6 +174,7 @@ impl Vim {
             recording: None,
             last_played: None,
             depth: 0,
+            count: 0,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -239,7 +243,19 @@ impl Vim {
                 _ => Outcome::Ignored,
             };
         }
+        if let Code::Char(digit @ '0'..='9') = key.code {
+            if !key.ctrl && !key.alt && (digit != '0' || self.count > 0) {
+                let value = digit.to_digit(10).unwrap_or(0);
+                self.count = self.count.saturating_mul(10).saturating_add(value as usize);
+                return Outcome::Handled;
+            }
+        }
         self.command(key, buffer, map, None)
+    }
+
+    /// The number typed before a command, and clear it. Nothing typed is one.
+    fn take_count(&mut self) -> usize {
+        std::mem::take(&mut self.count).max(1)
     }
 
     /// The key that completes what `"` or a two-key verb started.
@@ -283,6 +299,18 @@ impl Vim {
 
     /// `@a`: play a register. `@@` plays the one played last.
     fn play(&mut self, name: char, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.play_once(name, buffer, map);
+            if matches!(outcome, Outcome::Host(_)) || matches!(outcome, Outcome::Ignored) {
+                break;
+            }
+        }
+        outcome
+    }
+
+    fn play_once(&mut self, name: char, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         let name = if name == '@' {
             match self.last_played {
                 Some(last) => last,
@@ -401,6 +429,30 @@ impl Vim {
     /// `dd`, `cc`, `yy`: the marked words when one is marked, the line the
     /// caret is on otherwise. One operator, one target, in that order.
     fn take_line(&mut self, verb: char, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+        // A count before a line verb takes that many lines, which is what
+        // `3dd` means; a marked run is one action and ignores it.
+        let times = if self.mode == Mode::Normal {
+            self.take_count()
+        } else {
+            let _ = self.take_count();
+            1
+        };
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.take_line_once(verb, buffer, named);
+            if matches!(outcome, Outcome::Ignored) || self.mode != Mode::Normal {
+                break;
+            }
+        }
+        outcome
+    }
+
+    fn take_line_once(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
         let range = if self.mode == Mode::VisualLine {
             self.marked_lines(buffer)
         } else {
@@ -551,7 +603,28 @@ impl Vim {
         self.line_anchor = None;
     }
 
+    /// A count repeats the command. It is vim's multiplication arranged the
+    /// simple way: `3x` is `x` three times, and `3dd` is `dd` three times,
+    /// which is what a count before a whole-line verb means anyway.
     fn run(
+        &mut self,
+        command: Command,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        map: &KeyMap,
+    ) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.run_once(command, buffer, named, map);
+            if matches!(outcome, Outcome::Host(_)) {
+                break;
+            }
+        }
+        outcome
+    }
+
+    fn run_once(
         &mut self,
         command: Command,
         buffer: &mut Buffer,

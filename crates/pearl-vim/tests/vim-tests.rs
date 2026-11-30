@@ -315,3 +315,41 @@ fn given_a_macro_in_a_register_when_it_is_pasted_then_it_plays_like_a_replay() {
         "a paste from a macro's register did not play it"
     );
 }
+
+#[rstest]
+fn given_a_number_before_a_motion_when_it_arrives_then_the_caret_moves_that_many_lines() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a\nb\nc\nd");
+    buffer.first();
+    keys(&mut vim, &mut buffer, "3j");
+    assert_eq!(
+        buffer.caret(),
+        6,
+        "3j did not move the caret three lines down"
+    );
+}
+
+#[rstest]
+fn given_a_number_before_x_when_it_arrives_then_that_many_characters_go() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("abcdef");
+    buffer.first();
+    keys(&mut vim, &mut buffer, "3x");
+    assert_eq!(buffer.text(), "def", "3x did not take three characters");
+}
+
+#[rstest]
+fn given_a_number_before_a_play_when_it_arrives_then_the_macro_runs_that_many_times() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    keys(&mut vim, &mut buffer, "qaA!");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "q");
+    // The recording itself typed one !, so three plays leave four.
+    keys(&mut vim, &mut buffer, "3@a");
+    assert_eq!(
+        buffer.text(),
+        "one!!!!",
+        "3@a did not play the macro three times"
+    );
+}

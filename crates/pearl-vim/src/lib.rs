@@ -99,15 +99,14 @@ impl Vim {
             };
         }
         // Normal and Visual: a sequence first, then the table, then nothing.
-        if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y')) = key.code
-            && !key.ctrl
-            && !key.alt
-        {
-            if self.mode == Mode::Visual && prefix != 'g' {
-                return self.take_line(prefix, buffer);
+        if !key.ctrl && !key.alt {
+            if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y')) = key.code {
+                if self.mode == Mode::Visual && prefix != 'g' {
+                    return self.take_line(prefix, buffer);
+                }
+                self.pending = Some(prefix);
+                return Outcome::Handled;
             }
-            self.pending = Some(prefix);
-            return Outcome::Handled;
         }
         if let Some(command) = map.on(key) {
             return self.run(command, buffer);

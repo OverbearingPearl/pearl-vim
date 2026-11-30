@@ -14,7 +14,12 @@
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Unreachable};
 
 /// Which set of meanings the keys have.
+///
+/// Visual-line and Replace are vim's next modes, and each arrives as a variant
+/// here; a host that matches this writes a `_` arm for the modes it does not
+/// draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Mode {
     Normal,
     Insert,

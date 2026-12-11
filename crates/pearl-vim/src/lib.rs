@@ -3,9 +3,10 @@
 //!
 //! Not the whole of Vim: the text objects are `iw`/`aw` and the common
 //! pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); paragraphs
-//! and tags are not here. What is here is the shape -- a mode decides what a
-//! key means, an operator takes a target, a count repeats it, `.` does the
-//! last change again -- because that shape is what a person's hands remember.
+//! and tags are not here. `%` hops to the other half of a pair. What is here
+//! is the shape -- a mode decides what a key means, an operator takes a
+//! target, a count repeats it, `.` does the last change again -- because that
+//! shape is what a person's hands remember.
 //!
 //! `q{register}` records the keys that follow into a register and
 //! `@{register}` plays them back; `@@` plays the one played last. A replay
@@ -857,6 +858,9 @@ impl Vim {
         let Code::Char(c) = key.code else {
             return None;
         };
+        if c == '%' {
+            return Some(self.jump_pair(buffer));
+        }
         let motion = match c {
             'w' => Some(Motion::Word),
             'b' => Some(Motion::WordBack),
@@ -1081,6 +1085,20 @@ impl Vim {
         Outcome::Handled
     }
 
+    /// `%`: hop to the other half of the pair the caret is sitting on. A
+    /// symbol with no match is left alone. A count is spent rather than
+    /// obeyed: vim's count here means a file percentage, which is not a
+    /// thing a draft has.
+    fn jump_pair(&mut self, buffer: &mut Buffer) -> Outcome {
+        let _ = self.take_count();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let Some(target) = pair_partner(&chars, buffer.caret()) else {
+            return Outcome::Ignored;
+        };
+        buffer.set_caret(target);
+        Outcome::Handled
+    }
+
     /// `i` and `a` after a verb: `iw`/`aw` take the word under the caret
     /// with or without a blank around it; a paired object (`"`, `'`, `(`,
     /// `[`, `{`) takes what is inside the pair or the pair as well. A count
@@ -1093,8 +1111,7 @@ impl Vim {
         inner: bool,
         object: char,
     ) -> Outcome {
-        let pairs = [('"', '"'), ('\'', '\''), ('(', ')'), ('[', ']'), ('{', '}')];
-        let pair = pairs.iter().find(|(open, _)| *open == object);
+        let pair = PAIRS.iter().find(|(open, _)| *open == object);
         if object != 'w' && pair.is_none() {
             return Outcome::Ignored;
         }
@@ -1528,6 +1545,32 @@ impl Motion {
     }
 }
 
+/// The pairs vim's `%` and the paired text objects know about.
+const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
+
+/// The other half of the pair under the caret. For an opener we look
+/// ahead, for a closer we look back; a symmetric quote standing on the
+/// symbol finds the next one, or the previous when there is no next.
+fn pair_partner(chars: &[char], caret: usize) -> Option<usize> {
+    let at = caret.min(chars.len().saturating_sub(1));
+    let c = *chars.get(at)?;
+    for &(open, close) in &PAIRS {
+        if c == open && open != close {
+            return (at + 1..chars.len()).find(|&i| chars[i] == close);
+        }
+        if c == close && open != close {
+            return (0..at).rev().find(|&i| chars[i] == open);
+        }
+    }
+    if c == '"' || c == '\'' {
+        if let Some(next) = (at + 1..chars.len()).find(|&i| chars[i] == c) {
+            return Some(next);
+        }
+        return (0..at).rev().find(|&i| chars[i] == c);
+    }
+    None
+}
+
 /// A paired object: the nearest `open` before the caret, and the matching
 /// `close` after it. For a symmetric pair (a quote) standing on the symbol
 /// counts as the left edge. `i` takes what is between, `a` the symbols too.
@@ -1706,6 +1749,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "i|a + w|\"|'|(|[|{",
             "the word or the pair under the caret, inside or with it",
         ),
+        ("%", "hop to the other half of the pair under the caret"),
         ("J", "join the next line onto this one"),
         ("r{char}", "replace the character under the caret"),
         ("~", "turn the character's case over"),

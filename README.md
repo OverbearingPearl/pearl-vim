@@ -5,9 +5,10 @@ state machine.
 
 Not the whole of Vim: the text objects are `iw`/`aw` and the common pairs
 (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); paragraphs and
-tags are not here. What is here is the shape -- a mode decides what a key
-means, an operator takes a target, a count repeats it, `.` does the last
-change again -- because that shape is what a person's hands remember.
+tags are not here. `%` hops to the other half of a pair. What is here is the
+shape -- a mode decides what a key means, an operator takes a target, a count
+repeats it, `.` does the last change again -- because that shape is what a
+person's hands remember.
 
 `q{register}` records keys and `@{register}` plays them; a replay stops where
 a command is meant for the host, because a macro that submits a task is a

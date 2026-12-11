@@ -1017,3 +1017,65 @@ fn given_no_pair_when_da_quote_arrives_then_nothing_changes() {
     keys(&mut vim, &mut buffer, "da\"");
     assert_eq!(buffer.text(), "one two", "no quotes means no object");
 }
+
+#[rstest]
+fn given_the_caret_on_an_open_paren_when_percent_arrives_then_it_jumps_to_the_close() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("call(a, b)");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4); // on '('
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('%')), Outcome::Handled);
+    assert_eq!(buffer.caret(), 9, "the caret lands on the closing paren");
+}
+
+#[rstest]
+fn given_a_jump_to_the_close_when_percent_arrives_again_then_it_comes_back() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("call(a, b)");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('%'));
+    assert_eq!(buffer.caret(), 9);
+    press(&mut vim, &mut buffer, Key::ch('%'));
+    assert_eq!(buffer.caret(), 4, "a second jump comes back to the open paren");
+}
+
+#[rstest]
+fn given_the_caret_on_a_close_bracket_when_percent_arrives_then_it_jumps_to_the_open() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("a[one]b");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5); // on ']'
+    press(&mut vim, &mut buffer, Key::ch('%'));
+    assert_eq!(buffer.caret(), 1, "jumping back lands on the opening bracket");
+}
+
+#[rstest]
+fn given_the_caret_on_a_quote_when_percent_arrives_then_it_jumps_to_the_other_quote() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("\"two\"");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('%'));
+    assert_eq!(buffer.caret(), 4, "quotes pair too");
+}
+
+#[rstest]
+fn given_the_caret_on_a_brace_when_percent_arrives_then_it_jumps_to_the_other_brace() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("x{y}z");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('%'));
+    assert_eq!(buffer.caret(), 3);
+}
+
+#[rstest]
+fn given_no_pair_under_the_caret_when_percent_arrives_then_nothing_happens() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(2); // on a plain letter
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('%')), Outcome::Ignored);
+    assert_eq!(buffer.caret(), 2, "a letter is not a pair");
+}

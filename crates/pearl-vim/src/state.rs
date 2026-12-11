@@ -4,6 +4,9 @@
 use crate::*;
 use crate::text::block_geometry;
 
+/// How many places back a hand can walk. Past that, the oldest is forgotten.
+const JUMP_LIMIT: usize = 32;
+
 impl Vim {
     /// A draft that starts in Insert, because the human came here to write a
     /// sentence and not to move around one.
@@ -17,6 +20,8 @@ impl Vim {
             depth: 0,
             count: 0,
             marks: BTreeMap::new(),
+            jumps: Vec::new(),
+            jumps_forward: Vec::new(),
             last_find: None,
             last_change: Vec::new(),
             change: Vec::new(),
@@ -47,6 +52,8 @@ impl Vim {
             depth: 0,
             count: 0,
             marks: BTreeMap::new(),
+            jumps: Vec::new(),
+            jumps_forward: Vec::new(),
             last_find: None,
             last_change: Vec::new(),
             change: Vec::new(),
@@ -87,6 +94,50 @@ impl Vim {
     /// The last confirmed query, for a host showing what `n` repeats.
     pub fn last_query(&self) -> Option<&Query> {
         self.last_query.as_ref()
+    }
+    /// Keep one place on the jump list. Consecutive jumps from the same
+    /// place are one entry, so a failed motion cannot fill the history.
+    fn remember(&mut self, at: usize) {
+        if self.jumps.last() == Some(&at) {
+            return;
+        }
+        self.jumps.push(at);
+        if self.jumps.len() > JUMP_LIMIT {
+            self.jumps.remove(0);
+        }
+    }
+    /// A jump begins here: the way forward is gone, as soon as the hand
+    /// chooses a new destination instead of walking back.
+    pub(crate) fn push_jump(&mut self, from: usize) {
+        self.jumps_forward.clear();
+        self.remember(from);
+    }
+    /// `C-o`, and the second `'` of `''`: go back one jump. The place being
+    /// left is kept so `C-i` can come forward again.
+    pub(crate) fn jump_older(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(at) = self.jumps.pop() else {
+            return Outcome::Ignored;
+        };
+        self.jumps_forward.push(buffer.caret());
+        let mark = buffer.mark();
+        buffer.set_caret(at);
+        if let Some(mark) = mark {
+            buffer.set_mark(mark);
+        }
+        Outcome::Handled
+    }
+    /// `C-i`: come forward again, after a `C-o` walked back.
+    pub(crate) fn jump_newer(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(at) = self.jumps_forward.pop() else {
+            return Outcome::Ignored;
+        };
+        self.remember(buffer.caret());
+        let mark = buffer.mark();
+        buffer.set_caret(at);
+        if let Some(mark) = mark {
+            buffer.set_mark(mark);
+        }
+        Outcome::Handled
     }
     /// The table the current mode reads from.
     pub fn map(&self) -> KeyMap {

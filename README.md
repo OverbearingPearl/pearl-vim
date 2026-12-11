@@ -33,6 +33,13 @@ direction. The search itself is `pearl-text`'s `find`, so the query matches in
 characters and not bytes. A host reads `query()` to draw the prompt: the
 editor owns the query, the host owns the screen.
 
+`gg`, `G`, named marks, searches, `*`, `#` and `%` leave a jump on a history
+the editor keeps: `C-o` walks back, `C-i` walks forward, and `''` returns to
+the last jump. A terminal sends `C-i` as Tab, which is free in Normal but
+still ends an insert; a new jump drops the way forward. Short jumps such as
+`h`, `j`, `w` and `f` are not recorded, so walking across a line does not
+push the history around.
+
 `*` and `#` take the word under the caret as the query and hand it to the
 same search, forward or backward; what they set, `n` and `N` repeat. `>>` and
 `<<` indent or outdent whole lines, taking a count of lines or every line a

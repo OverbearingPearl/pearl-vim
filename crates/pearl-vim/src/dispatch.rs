@@ -179,9 +179,13 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Jump { line } => match key.code {
+                // A second quote is not a mark name: `''` and `` `` `` go
+                // back to the last jump, the way the jump list does.
+                Code::Char('\'' | '`') if !key.ctrl && !key.alt => self.jump_older(buffer),
                 Code::Char(name) if !key.ctrl && !key.alt => match self.marks.get(&name).copied() {
                     Some(at) => {
                         let at = if line { buffer.line_range(at).0 } else { at };
+                        self.push_jump(buffer.caret());
                         buffer.set_caret(at);
                         Outcome::Handled
                     }
@@ -241,6 +245,16 @@ impl Vim {
         // the buffer's key map has no name for a rectangle.
         if key.ctrl && !key.alt && key.code == Code::Char('v') {
             return self.toggle_block(buffer);
+        }
+        // `C-o` and `C-i` walk the jump list. A terminal sends `C-i` as Tab,
+        // which is free in Normal; Insert still spends Tab on leaving words.
+        if key.ctrl && !key.alt && key.code == Code::Char('o') {
+            return self.jump_older(buffer);
+        }
+        if (key.ctrl && !key.alt && key.code == Code::Char('i'))
+            || (!key.ctrl && !key.alt && key.code == Code::Tab)
+        {
+            return self.jump_newer(buffer);
         }
         if !key.ctrl && !key.alt {
             if let Code::Char(':') = key.code {
@@ -360,6 +374,7 @@ impl Vim {
         }
         match (prefix, key.code) {
             ('g', Code::Char('g')) => {
+                self.push_jump(buffer.caret());
                 buffer.first();
                 Outcome::Handled
             }
@@ -427,6 +442,10 @@ impl Vim {
                 'o' => return Some(self.swap_block_corner(buffer)),
                 _ => {}
             }
+        }
+        if c == 'G' {
+            self.push_jump(buffer.caret());
+            return Some(self.run(Command::End, buffer, named));
         }
         if c == '%' {
             return Some(self.jump_pair(buffer));

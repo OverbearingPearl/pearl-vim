@@ -1580,3 +1580,74 @@ fn given_an_empty_register_when_p_arrives_then_nothing_happens() {
     assert_eq!(press(&mut vim, &mut buffer, Key::ch('p')), Outcome::Ignored);
     assert_eq!(buffer.text(), "one\ntwo");
 }
+
+#[rstest]
+fn given_two_jumps_when_control_o_and_control_i_arrive_then_the_caret_walks_back_and_forward() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(4);
+    keys(&mut vim, &mut buffer, "gg");
+    assert_eq!(buffer.caret(), 0);
+    press(&mut vim, &mut buffer, Key::ch('G'));
+    let end = buffer.caret();
+    assert!(end > 0);
+
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('o').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.caret(), 0, "C-o returns to where G started");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('o').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.caret(), 4, "a second C-o reaches the older jump");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('i').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.caret(), 0, "C-i walks forward one step");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('i').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.caret(), end, "C-i reaches the newest jump again");
+}
+
+#[rstest]
+fn given_a_jump_when_two_single_quotes_arrive_then_the_caret_returns_to_the_last_jump() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('G'));
+    keys(&mut vim, &mut buffer, "''");
+    assert_eq!(buffer.caret(), 4, "the last jump's origin is back under the caret");
+}
+
+#[rstest]
+fn given_a_jump_and_a_back_step_when_a_new_jump_arrives_then_the_forward_branch_is_dropped() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('G'));
+    press(&mut vim, &mut buffer, Key::ch('o').ctrl());
+    keys(&mut vim, &mut buffer, "gg");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('i').ctrl()),
+        Outcome::Ignored,
+        "a new jump discards the way forward"
+    );
+}
+
+#[rstest]
+fn given_a_jump_when_tab_arrives_in_normal_mode_then_it_steps_forward() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('G'));
+    let end = buffer.caret();
+    press(&mut vim, &mut buffer, Key::ch('o').ctrl());
+    assert_eq!(buffer.caret(), 0);
+    assert_eq!(press(&mut vim, &mut buffer, Key::new(Code::Tab)), Outcome::Handled);
+    assert_eq!(buffer.caret(), end, "Tab is C-i where a terminal sends it");
+}

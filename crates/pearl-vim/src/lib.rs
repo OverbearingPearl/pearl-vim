@@ -216,6 +216,10 @@ pub struct Vim {
     count: usize,
     /// Where `m{a-z}` left the caret, and the last find for `;` and `,`.
     marks: BTreeMap<char, usize>,
+    /// Where jumps started, oldest first, and the way back forward after a
+    /// `C-o`. `C-o`/`C-i` walk these; a new jump drops the forward half.
+    jumps: Vec<usize>,
+    jumps_forward: Vec<usize>,
     last_find: Option<(char, bool, bool)>,
     /// The keys of the last change, which `.` plays back. A change is what
     /// wrote to the buffer, not a motion, a host command, or `.` itself.

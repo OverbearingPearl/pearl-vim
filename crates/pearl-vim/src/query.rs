@@ -137,6 +137,9 @@ impl Vim {
             return Outcome::Ignored;
         };
         self.last_query = Some(query);
+        if buffer.caret() != self.query_origin {
+            self.push_jump(self.query_origin);
+        }
         buffer.clear_mark();
         Outcome::Handled
     }
@@ -161,6 +164,7 @@ impl Vim {
         let Some((start, to)) = find(&chars, &needle, from, backward) else {
             return Outcome::Ignored;
         };
+        self.push_jump(caret);
         buffer.set_caret(start);
         buffer.set_mark(to);
         // The match is briefly marked, then lifted: `n` is a motion, not a
@@ -209,6 +213,7 @@ impl Vim {
         let Some(at) = found else {
             return Outcome::Ignored;
         };
+        self.push_jump(caret);
         buffer.set_caret(at);
         buffer.clear_mark();
         Outcome::Handled

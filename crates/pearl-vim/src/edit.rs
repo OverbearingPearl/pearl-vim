@@ -329,6 +329,7 @@ impl Vim {
         let Some(target) = pair_partner(&chars, buffer.caret()) else {
             return Outcome::Ignored;
         };
+        self.push_jump(buffer.caret());
         buffer.set_caret(target);
         Outcome::Handled
     }

@@ -92,6 +92,14 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
         (
+            "''|``",
+            "go back to the last jump, the way C-o does",
+        ),
+        (
+            "C-o|C-i",
+            "walk back and forward through jumps; Tab is C-i in Normal",
+        ),
+        (
             "i|a + w|p|\"|'|(|[|{",
             "the word, paragraph or pair under the caret, inside or with it",
         ),

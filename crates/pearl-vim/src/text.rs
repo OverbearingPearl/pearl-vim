@@ -259,6 +259,43 @@ pub(crate) fn turn_case_span(
 }
 
 /// Which of vim's three kinds a character belongs to: blank, word, or other.
+/// The first character of the next paragraph: the first non-blank line below
+/// the one holding `from`, with its blank lines skipped. No next paragraph
+/// means the end of the draft. A blank line holds nothing but whitespace.
+pub(crate) fn paragraph_forward(chars: &[char], from: usize) -> usize {
+    let from = from.min(chars.len());
+    let mut line = line_end(chars, from);
+    while line < chars.len() {
+        let next = line + 1;
+        let end = line_end(chars, next);
+        if chars[next..end].iter().any(|c| !c.is_whitespace()) {
+            return next;
+        }
+        line = end;
+    }
+    chars.len()
+}
+
+/// The first character of the previous paragraph: the first non-blank line
+/// above the one holding `from`, with its blank lines skipped. No previous
+/// paragraph means the start of the draft.
+pub(crate) fn paragraph_backward(chars: &[char], from: usize) -> usize {
+    let from = from.min(chars.len());
+    let mut line = line_start(chars, from);
+    while line > 0 {
+        let prev_end = line - 1;
+        let prev_start = line_start(chars, prev_end);
+        if chars[prev_start..prev_end]
+            .iter()
+            .any(|c| !c.is_whitespace())
+        {
+            return prev_start;
+        }
+        line = prev_start;
+    }
+    0
+}
+
 pub(crate) fn class(c: char) -> u8 {
     if c.is_whitespace() {
         0

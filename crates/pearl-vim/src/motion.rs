@@ -1,6 +1,6 @@
 //! Vim's own words: a word is a class of characters, not the plain field's
 //! whitespace-delimited token. Motions answer where a caret lands.
-use crate::text::{class, line_end, line_start};
+use crate::text::{class, line_end, line_start, paragraph_backward, paragraph_forward};
 
 /// A target a verb takes. Vim's words are not the plain field's words: a run
 /// of letters, digits and underscores is one, a run of any other non-blank is
@@ -17,6 +17,10 @@ pub(crate) enum Motion {
     LineStart,
     LineEnd,
     FirstNonBlank,
+    /// `}`: the first line of the next paragraph.
+    ParagraphForward,
+    /// `{`: the first line of the previous paragraph.
+    ParagraphBackward,
 }
 
 impl Motion {
@@ -84,6 +88,8 @@ impl Motion {
             }
             Motion::LineStart => line_start(chars, from),
             Motion::LineEnd => line_end(chars, from),
+            Motion::ParagraphForward => paragraph_forward(chars, from),
+            Motion::ParagraphBackward => paragraph_backward(chars, from),
             Motion::FirstNonBlank => {
                 let mut at = line_start(chars, from);
                 while at < len && (chars[at] == ' ' || chars[at] == '\t') {

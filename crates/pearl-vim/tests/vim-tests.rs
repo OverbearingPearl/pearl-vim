@@ -1961,3 +1961,108 @@ fn given_a_word_when_ys_with_an_unknown_delimiter_arrives_then_nothing_is_writte
     keys(&mut vim, &mut buffer, "ysiw#");
     assert_eq!(buffer.text(), "hello world", "a non-pair writes nothing");
 }
+
+#[rstest]
+fn given_a_caret_in_a_paragraph_when_brace_right_arrives_then_it_moves_to_the_next_paragraph() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha\n\nbeta\n\ngamma");
+    buffer.set_caret(2);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('}')), Outcome::Handled);
+    assert_eq!(
+        buffer.caret(),
+        7,
+        "the caret reached the next paragraph's first line"
+    );
+}
+
+#[rstest]
+fn given_a_caret_in_a_later_paragraph_when_brace_left_arrives_then_it_moves_back() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha\n\nbeta\n\ngamma");
+    buffer.set_caret(13);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('{')), Outcome::Handled);
+    assert_eq!(
+        buffer.caret(),
+        7,
+        "the caret reached the previous paragraph's first line"
+    );
+}
+
+#[rstest]
+fn given_a_count_when_brace_right_arrives_then_it_crosses_that_many_paragraphs() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha\n\nbeta\n\ngamma");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "2");
+    press(&mut vim, &mut buffer, Key::ch('}'));
+    assert_eq!(buffer.caret(), 13, "two braces were crossed at once");
+}
+
+#[rstest]
+fn given_a_paragraph_target_when_d_arrives_then_it_takes_to_the_next_paragraph() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha\n\nbeta\ngamma");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "d}");
+    assert_eq!(
+        buffer.text(),
+        "beta\ngamma",
+        "the whole first paragraph went"
+    );
+}
+
+#[rstest]
+fn given_a_digit_under_the_caret_when_ctrl_a_arrives_then_the_number_grows() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("count = 41");
+    buffer.set_caret(8);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('a').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.text(), "count = 42");
+}
+
+#[rstest]
+fn given_a_digit_when_ctrl_x_arrives_then_the_number_shrinks() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("count = 41");
+    buffer.set_caret(8);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('x').ctrl()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.text(), "count = 40");
+}
+
+#[rstest]
+fn given_a_count_when_ctrl_a_arrives_then_it_adds_that_much() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("count = 41");
+    buffer.set_caret(8);
+    keys(&mut vim, &mut buffer, "3");
+    press(&mut vim, &mut buffer, Key::ch('a').ctrl());
+    assert_eq!(buffer.text(), "count = 44");
+}
+
+#[rstest]
+fn given_no_digit_under_the_caret_when_ctrl_a_arrives_then_nothing_changes() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("abc def");
+    buffer.set_caret(1);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('a').ctrl()),
+        Outcome::Ignored
+    );
+    assert_eq!(buffer.text(), "abc def");
+}
+
+#[rstest]
+fn given_an_incremented_number_when_dot_arrives_then_the_increase_repeats() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("count = 41");
+    buffer.set_caret(8);
+    press(&mut vim, &mut buffer, Key::ch('a').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    assert_eq!(buffer.text(), "count = 43", "dot ran the same add again");
+}

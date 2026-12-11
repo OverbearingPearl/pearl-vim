@@ -119,6 +119,11 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             ">>|<<",
             "indent or outdent the line, the count of lines, or the marked lines",
         ),
+        ("{ | }", "the start of the previous and the next paragraph"),
+        (
+            "C-a|C-x",
+            "add to or take from the number at the caret; a count is the amount",
+        ),
         ("J", "join the next line onto this one"),
         ("r{char}", "replace the character under the caret"),
         (

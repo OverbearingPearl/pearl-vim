@@ -87,6 +87,13 @@ non-blank as another, which is why they live in this crate and not in
 `pearl-text`. `d3w` works as it does there: a number between the operator
 and its target is the target's count.
 
+`{` and `}` step to the first line of the previous and next paragraph, their
+blank runs skipped, and an operator takes the span across them: `d}` takes
+to the next paragraph's first line. Both are jumps, so `C-o` walks back.
+`C-a` and `C-x` add to and take from the first number on the caret's line;
+a count is the amount, a leading zero keeps the number's width, and `.`
+repeats the same change on the number the caret stayed on.
+
 ## Versions
 
 `0.1.0` is the first release, and the shape is meant to hold. A `0.1.x`

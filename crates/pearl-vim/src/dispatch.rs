@@ -325,6 +325,16 @@ impl Vim {
         {
             return self.jump_newer(buffer);
         }
+        // `C-a` and `C-x` add to and take from the number under the caret.
+        if key.ctrl && !key.alt && matches!(key.code, Code::Char('a' | 'x')) {
+            let amount = self.take_count() as isize;
+            let signed = if key.code == Code::Char('x') {
+                -amount
+            } else {
+                amount
+            };
+            return self.increment(buffer, signed);
+        }
         if !key.ctrl && !key.alt {
             if let Code::Char(':') = key.code {
                 self.pending = Some(Pending::Ex(String::new()));
@@ -493,6 +503,8 @@ impl Vim {
                     '$' => Some(Motion::LineEnd),
                     '^' => Some(Motion::FirstNonBlank),
                     '0' => Some(Motion::LineStart),
+                    '{' => Some(Motion::ParagraphBackward),
+                    '}' => Some(Motion::ParagraphForward),
                     _ => None,
                 };
                 match motion {
@@ -539,8 +551,13 @@ impl Vim {
             'b' => Some(Motion::WordBack),
             'e' => Some(Motion::WordEnd),
             '^' => Some(Motion::FirstNonBlank),
+            '{' => Some(Motion::ParagraphBackward),
+            '}' => Some(Motion::ParagraphForward),
             _ => None,
         };
+        if matches!(c, '{' | '}') && self.mode == Mode::Normal {
+            self.push_jump(buffer.caret());
+        }
         if let Some(motion) = motion {
             let times = self.take_count();
             // Setting the caret by hand drops a mark, and a motion in visual

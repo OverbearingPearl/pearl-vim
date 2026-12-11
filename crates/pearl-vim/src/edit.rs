@@ -228,6 +228,52 @@ impl Vim {
         }
         starts
     }
+    /// `C-a` / `C-x`: add to or take from the number at or after the caret.
+    /// The first run of digits on the caret's line is the target; a minus
+    /// directly before it makes it negative. The run keeps its width, so a
+    /// leading zero survives, and a count is the amount added. With no number
+    /// on the line nothing is written.
+    pub(crate) fn increment(&mut self, buffer: &mut Buffer, amount: isize) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret().min(chars.len());
+        let (line_start, line_end) = buffer.line_range(caret);
+        let mut at = caret;
+        while at < line_end && !chars[at].is_ascii_digit() {
+            at += 1;
+        }
+        if at >= line_end {
+            return Outcome::Ignored;
+        }
+        let first = at;
+        while at < line_end && chars[at].is_ascii_digit() {
+            at += 1;
+        }
+        let last = at;
+        let negative = first > line_start && chars[first - 1] == '-';
+        let from = if negative { first - 1 } else { first };
+        let digits: String = chars[first..last].iter().collect();
+        let value = digits.parse::<isize>().unwrap_or(0);
+        let next = if negative {
+            value.saturating_sub(amount)
+        } else {
+            value.saturating_add(amount)
+        };
+        let width = last - first;
+        let text = if next < 0 {
+            let body = next.unsigned_abs().to_string();
+            format!("-{:0>width$}", body, width = width.saturating_sub(1))
+        } else {
+            format!("{:0>width$}", next, width = width)
+        };
+        buffer.cut(from, last);
+        buffer.set_caret(from);
+        buffer.insert(&text);
+        // Leave the caret on the number, as vim does, so a replay of `C-a`
+        // finds the same run instead of starting past it at the line's end.
+        buffer.set_caret(from + text.chars().count().saturating_sub(1));
+        Outcome::Handled
+    }
+
     /// `J`: the next line joins this one, its indent gone and one space in its
     /// place, unless this line already ends in a space.
     pub(crate) fn join(&mut self, buffer: &mut Buffer) -> Outcome {

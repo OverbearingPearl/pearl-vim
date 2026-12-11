@@ -28,7 +28,6 @@
 //! `y`, `>`, `<`) are the editor's: a two-key verb cannot be rebound one half
 //! at a time, and pretending otherwise would leave a table that lies.
 
-
 mod dispatch;
 mod edit;
 mod keymap;
@@ -41,9 +40,7 @@ mod visual;
 
 pub use keymap::{help, insert, normal, unreachable};
 
-pub(crate) use pearl_text::{
-    Buffer, Code, Command, Key, KeyMap, Outcome, Query, find, find_all,
-};
+pub(crate) use pearl_text::{Buffer, Code, Command, Key, KeyMap, Outcome, Query, find, find_all};
 pub(crate) use std::collections::BTreeMap;
 
 /// The register a verb uses when no `"` named one.
@@ -66,6 +63,10 @@ const SHIFT: &str = "    ";
 pub enum Mode {
     Normal,
     Insert,
+    /// Write over the characters under the caret instead of pushing them
+    /// along (`R`). A break is never written over: at the edge of a line the
+    /// character is added before it, as a hand writing past the margin does.
+    Replace,
     /// Characters from the anchor to the caret (`v`).
     Visual,
     /// Whole lines from the anchor's line to the caret's (`V`), break and all.
@@ -81,8 +82,14 @@ pub enum Mode {
 #[non_exhaustive]
 pub enum SelectionShape {
     None,
-    Characters { from: usize, to: usize },
-    Lines { from: usize, to: usize },
+    Characters {
+        from: usize,
+        to: usize,
+    },
+    Lines {
+        from: usize,
+        to: usize,
+    },
     Block {
         first_line: usize,
         last_line: usize,
@@ -181,7 +188,11 @@ enum Pending {
     /// `d`/`c`/`y` then `i` or `a`, waiting for the object key. `inner`
     /// says whether the surroundings (a space after a word, the quotes
     /// around a word) are left out.
-    Object { verb: char, named: Option<char>, inner: bool },
+    Object {
+        verb: char,
+        named: Option<char>,
+        inner: bool,
+    },
     /// `I` or `A` over a block: the characters to write on every line, and
     /// the place on each line where the next one goes.
     BlockInsert { positions: Vec<usize> },

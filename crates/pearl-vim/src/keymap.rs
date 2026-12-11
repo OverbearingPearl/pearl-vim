@@ -81,9 +81,15 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "w|b|e|0|$|^",
             "the next and last word, a word back, the line's start, end and first letter",
         ),
-        ("f|F|t|T", "find a character on this line, on it or just before it"),
+        (
+            "f|F|t|T",
+            "find a character on this line, on it or just before it",
+        ),
         (";|,", "repeat the last find, or go the other way"),
-        ("/|?", "search forward or back; type, Enter confirms, Esc cancels"),
+        (
+            "/|?",
+            "search forward or back; type, Enter confirms, Esc cancels",
+        ),
         ("n|N", "find the query again, going the other way with N"),
         (
             ":s/old/new|:%s/old/new",
@@ -91,10 +97,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ),
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
-        (
-            "''|``",
-            "go back to the last jump, the way C-o does",
-        ),
+        ("''|``", "go back to the last jump, the way C-o does"),
         (
             "C-o|C-i",
             "walk back and forward through jumps; Tab is C-i in Normal",
@@ -105,16 +108,29 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ),
         ("%", "hop to the other half of the pair under the caret"),
         ("*|#", "search the word under the caret, forward or back"),
-        (">>|<<", "indent or outdent the line, the count of lines, or the marked lines"),
+        (
+            ">>|<<",
+            "indent or outdent the line, the count of lines, or the marked lines",
+        ),
         ("J", "join the next line onto this one"),
         ("r{char}", "replace the character under the caret"),
+        (
+            "R",
+            "write over characters in place; Backspace steps back, Esc leaves",
+        ),
         ("~", "turn the character's case over"),
         ("s", "erase under the caret and write there"),
-        ("D|C", "take the words to the line's end, and write after them"),
+        (
+            "D|C",
+            "take the words to the line's end, and write after them",
+        ),
         ("gg|G", "the start and the end of the draft"),
         ("x|X", "erase under and before the caret"),
         ("dd|cc|yy", "take, change and copy the line"),
-        ("p|P", "put words back after and before the caret, or a yanked block in columns"),
+        (
+            "p|P",
+            "put words back after and before the caret, or a yanked block in columns",
+        ),
         ("\"a-z", "copy into a register, and paste from it again"),
         ("q{reg}", "record the keys that follow into a register"),
         ("@{reg}|@@", "play a register, and the one played last"),

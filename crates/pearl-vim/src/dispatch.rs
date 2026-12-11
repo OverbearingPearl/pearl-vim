@@ -1,8 +1,8 @@
 //! The dispatcher: one key becomes one outcome. The wrapper that watches for
 //! `.` changes, the two-key sequences, and the table of host commands all meet
 //! here; the verbs themselves are in [`super::edit`] and [`super::query`].
-use crate::*;
 use crate::motion::Motion;
+use crate::*;
 
 impl Vim {
     /// Answer one key. The wrapper watches what the key did to the buffer so
@@ -15,15 +15,11 @@ impl Vim {
         }
         // A `.` in Normal manages `last_change` itself; in Insert it is a
         // full stop like any other letter.
-        if self.mode == Mode::Normal
-            && !key.ctrl
-            && !key.alt
-            && key.code == Code::Char('.')
-        {
+        if self.mode == Mode::Normal && !key.ctrl && !key.alt && key.code == Code::Char('.') {
             return self.handle_one(key, buffer, map);
         }
         let before = buffer.text().to_string();
-        let from_insert = self.mode == Mode::Insert;
+        let from_insert = matches!(self.mode, Mode::Insert | Mode::Replace);
         let outcome = self.handle_one(key, buffer, map);
         self.track(key, &before, from_insert, buffer, map, &outcome);
         outcome
@@ -50,8 +46,9 @@ impl Vim {
         self.change.push(key);
         if from_insert {
             if self.mode == Mode::Normal {
-                // The escape that leaves Insert finishes the change only
-                // when something was written; a bare escape changes nothing.
+                // The escape that leaves Insert or Replace finishes the
+                // change only when something was written; a bare escape
+                // changes nothing.
                 if self.change.len() > 1 {
                     self.commit();
                 } else {
@@ -60,7 +57,7 @@ impl Vim {
             }
             return;
         }
-        if self.mode == Mode::Insert {
+        if matches!(self.mode, Mode::Insert | Mode::Replace) {
             return;
         }
         // A number or a prefix is only the beginning of a command.
@@ -121,6 +118,9 @@ impl Vim {
                 _ => Outcome::Ignored,
             };
         }
+        if self.mode == Mode::Replace {
+            return self.replace_key(key, buffer, map);
+        }
         if let Code::Char(digit @ '0'..='9') = key.code {
             if !key.ctrl && !key.alt && (digit != '0' || self.count > 0) {
                 let value = digit.to_digit(10).unwrap_or(0);
@@ -135,7 +135,13 @@ impl Vim {
         std::mem::take(&mut self.count).max(1)
     }
     /// The key that completes what `"` or a two-key verb started.
-    pub(crate) fn resume(&mut self, pending: Pending, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+    pub(crate) fn resume(
+        &mut self,
+        pending: Pending,
+        key: Key,
+        buffer: &mut Buffer,
+        map: &KeyMap,
+    ) -> Outcome {
         match pending {
             Pending::BlockInsert { mut positions } => match key.code {
                 Code::Escape => {
@@ -310,10 +316,7 @@ impl Vim {
                 if matches!(prefix, '>' | '<') && self.mode != Mode::Normal {
                     return self.shift_lines(prefix, buffer);
                 }
-                self.pending = Some(Pending::Prefix {
-                    key: prefix,
-                    named,
-                });
+                self.pending = Some(Pending::Prefix { key: prefix, named });
                 return Outcome::Handled;
             }
         }
@@ -365,10 +368,7 @@ impl Vim {
             if !key.ctrl && !key.alt {
                 let value = digit.to_digit(10).unwrap_or(0);
                 self.count = self.count.saturating_mul(10).saturating_add(value as usize);
-                self.pending = Some(Pending::Prefix {
-                    key: prefix,
-                    named,
-                });
+                self.pending = Some(Pending::Prefix { key: prefix, named });
                 return Outcome::Handled;
             }
         }
@@ -429,7 +429,12 @@ impl Vim {
         }
     }
     /// The keys vim answers that the buffer's vocabulary does not name.
-    pub(crate) fn own(&mut self, key: Key, buffer: &mut Buffer, named: Option<char>) -> Option<Outcome> {
+    pub(crate) fn own(
+        &mut self,
+        key: Key,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Option<Outcome> {
         if key.ctrl || key.alt {
             return None;
         }
@@ -494,13 +499,22 @@ impl Vim {
                 self.pending = Some(Pending::Replace);
                 Outcome::Handled
             }
+            'R' => {
+                self.mode = Mode::Replace;
+                Outcome::Handled
+            }
             _ => return None,
         })
     }
     /// A count repeats the command. It is vim's multiplication arranged the
     /// simple way: `3x` is `x` three times, and `3dd` is `dd` three times,
     /// which is what a count before a whole-line verb means anyway.
-    pub(crate) fn run(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+    pub(crate) fn run(
+        &mut self,
+        command: Command,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
         let times = self.take_count();
         let mut outcome = Outcome::Ignored;
         for _ in 0..times {
@@ -511,7 +525,12 @@ impl Vim {
         }
         outcome
     }
-    pub(crate) fn run_once(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+    pub(crate) fn run_once(
+        &mut self,
+        command: Command,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
         match command {
             Command::Submit | Command::Leave => Outcome::Host(command),
             Command::Cancel => {

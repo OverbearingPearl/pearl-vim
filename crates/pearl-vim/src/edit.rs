@@ -1,14 +1,20 @@
 //! The verbs that change words: operators, motions-as-targets, text objects,
 //! blocks, case and indent. Every one of them answers one outcome and leaves
 //! the caret where a hand would expect it.
-use crate::*;
 use crate::motion::Motion;
 use crate::text::*;
+use crate::*;
 
 impl Vim {
     /// `f`, `F`, `t` and `T`: look for a character on this line only. A mark
     /// that was planted is kept, because a find does not end a selection.
-    pub(crate) fn find(&mut self, target: char, backwards: bool, till: bool, buffer: &mut Buffer) -> Outcome {
+    pub(crate) fn find(
+        &mut self,
+        target: char,
+        backwards: bool,
+        till: bool,
+        buffer: &mut Buffer,
+    ) -> Outcome {
         let caret = buffer.caret();
         let (start, end) = buffer.line_range(caret);
         let chars: Vec<char> = buffer.text().chars().collect();
@@ -74,6 +80,47 @@ impl Vim {
         buffer.set_caret(at);
         buffer.insert(&c.to_string().repeat(end - at));
         buffer.set_caret(at);
+        Outcome::Handled
+    }
+    /// One key while Replace mode is live. Escape leaves the mode, Backspace
+    /// steps back over what was covered without taking it, a character writes
+    /// over the one under the caret, and the map's keys still move the caret.
+    pub(crate) fn replace_key(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        if key.code == Code::Escape {
+            self.mode = Mode::Normal;
+            return Outcome::Handled;
+        }
+        if key.code == Code::Backspace {
+            buffer.left();
+            return Outcome::Handled;
+        }
+        if let Some(command) = map.on(key) {
+            return self.run(command, buffer, None);
+        }
+        match key.code {
+            Code::Char(c) if !key.ctrl && !key.alt => self.replace_over(c, buffer),
+            _ => Outcome::Ignored,
+        }
+    }
+    /// Write one character over the one under the caret and step past it. A
+    /// line break is not a character to cover: at the edge of a line the new
+    /// character is added before the break, and at the end of the draft it is
+    /// simply written. Either way the caret ends one place further on.
+    pub(crate) fn replace_over(&mut self, c: char, buffer: &mut Buffer) -> Outcome {
+        let at = buffer.caret();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        match chars.get(at) {
+            None => buffer.insert(&c.to_string()),
+            Some('\n') => {
+                buffer.set_caret(at);
+                buffer.insert(&c.to_string());
+            }
+            Some(_) => {
+                buffer.cut(at, at + 1);
+                buffer.set_caret(at);
+                buffer.insert(&c.to_string());
+            }
+        }
         Outcome::Handled
     }
     /// `s`: take the characters under the caret and start writing in their
@@ -376,7 +423,12 @@ impl Vim {
     }
     /// `dd`, `cc`, `yy`: the marked words when one is marked, the line the
     /// caret is on otherwise. One operator, one target, in that order.
-    pub(crate) fn take_line(&mut self, verb: char, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+    pub(crate) fn take_line(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
         // A count before a line verb takes that many lines, which is what
         // `3dd` means; a marked run is one action and ignores it.
         let times = if self.mode == Mode::Normal {
@@ -482,12 +534,7 @@ impl Vim {
         } else {
             (caret, (caret + 1).min(buffer.len_chars()))
         };
-        let text: String = buffer
-            .text()
-            .chars()
-            .skip(from)
-            .take(to - from)
-            .collect();
+        let text: String = buffer.text().chars().skip(from).take(to - from).collect();
         if !text.is_empty() {
             self.registers.insert(
                 UNNAMED,
@@ -502,7 +549,12 @@ impl Vim {
     /// `p` and `P`: the unnamed register's words, after the caret and before
     /// it. A linewise register opens a line, which on the last line of the
     /// buffer means a break of its own.
-    pub(crate) fn put(&mut self, before: bool, named: Option<char>, buffer: &mut Buffer) -> Outcome {
+    pub(crate) fn put(
+        &mut self,
+        before: bool,
+        named: Option<char>,
+        buffer: &mut Buffer,
+    ) -> Outcome {
         let name = named.unwrap_or(UNNAMED);
         let (text, linewise, block) = match self.registers.get(&name).cloned() {
             // Vim plays a macro's register when it is pasted, and so does
@@ -550,7 +602,11 @@ impl Vim {
         let (first_line, first_col) = line_column(&chars, buffer.caret());
         // `P` writes one column earlier where there is room, without moving
         // before the start of a line.
-        let column = if before { first_col.saturating_sub(1) } else { first_col };
+        let column = if before {
+            first_col.saturating_sub(1)
+        } else {
+            first_col
+        };
         let targets: Vec<(usize, &str)> = rows
             .iter()
             .enumerate()

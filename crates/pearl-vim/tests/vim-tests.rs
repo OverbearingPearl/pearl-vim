@@ -194,13 +194,22 @@ fn given_a_line_copied_on_the_last_line_when_p_arrives_then_it_opens_one_below()
 }
 
 #[rstest]
-fn given_a_line_copied_into_a_register_when_it_is_put_back_from_it_then_the_unnamed_one_is_still_empty() {
+fn given_a_line_copied_into_a_register_when_it_is_put_back_from_it_then_the_unnamed_one_is_still_empty()
+ {
     let mut vim = Vim::starting_in(Mode::Normal);
     let mut buffer = Buffer::new("one\ntwo");
     buffer.set_caret(0);
     keys(&mut vim, &mut buffer, "\"ayy");
-    assert_eq!(register(&vim, 'a'), Some("one\n"), "a does not hold the line");
-    assert_eq!(register(&vim, '"'), None, "the unnamed register was written too");
+    assert_eq!(
+        register(&vim, 'a'),
+        Some("one\n"),
+        "a does not hold the line"
+    );
+    assert_eq!(
+        register(&vim, '"'),
+        None,
+        "the unnamed register was written too"
+    );
     keys(&mut vim, &mut buffer, "j\"ap");
     assert_eq!(buffer.text(), "one\ntwo\none\n");
 }
@@ -213,7 +222,11 @@ fn given_marked_words_when_they_are_put_back_then_they_go_in_at_the_caret_as_wor
     keys(&mut vim, &mut buffer, "vlly");
     assert_eq!(register(&vim, '"'), Some("on"));
     keys(&mut vim, &mut buffer, "p");
-    assert_eq!(buffer.text(), "onone", "the words did not go in at the caret");
+    assert_eq!(
+        buffer.text(),
+        "onone",
+        "the words did not go in at the caret"
+    );
 }
 
 #[rstest]
@@ -238,7 +251,11 @@ fn given_a_character_that_was_erased_when_p_arrives_then_the_unnamed_register_ho
         "a motion's kill did not reach the unnamed register"
     );
     keys(&mut vim, &mut buffer, "p");
-    assert_eq!(buffer.text(), "one", "p did not put the erased character back");
+    assert_eq!(
+        buffer.text(),
+        "one",
+        "p did not put the erased character back"
+    );
 }
 
 #[rstest]
@@ -363,7 +380,11 @@ fn given_a_word_when_e_arrives_then_the_caret_is_on_its_last_letter() {
     press(&mut vim, &mut buffer, Key::ch('e'));
     assert_eq!(buffer.caret(), 2, "e did not stop at the end of the word");
     press(&mut vim, &mut buffer, Key::ch('e'));
-    assert_eq!(buffer.caret(), 6, "the second e did not reach the next word");
+    assert_eq!(
+        buffer.caret(),
+        6,
+        "the second e did not reach the next word"
+    );
 }
 
 #[rstest]
@@ -737,7 +758,11 @@ fn given_a_change_when_dot_repeats_twice_then_dot_is_not_a_new_change() {
     assert_eq!(buffer.text(), "X X cc dd");
     press(&mut vim, &mut buffer, Key::ch('w'));
     press(&mut vim, &mut buffer, Key::ch('.'));
-    assert_eq!(buffer.text(), "X X X dd", "dot still repeated the first change");
+    assert_eq!(
+        buffer.text(),
+        "X X X dd",
+        "dot still repeated the first change"
+    );
 }
 
 #[rstest]
@@ -752,7 +777,11 @@ fn given_a_counted_change_when_dot_has_a_count_then_the_new_count_wins() {
     assert_eq!(buffer.text(), "three four five");
     press(&mut vim, &mut buffer, Key::ch('2'));
     press(&mut vim, &mut buffer, Key::ch('.'));
-    assert_eq!(buffer.text(), "five", "the two overrode the change's own two");
+    assert_eq!(
+        buffer.text(),
+        "five",
+        "the two overrode the change's own two"
+    );
 }
 
 #[rstest]
@@ -808,8 +837,16 @@ fn given_a_typed_query_when_characters_arrive_then_the_caret_finds_each_match() 
     );
     assert_eq!(vim.query().unwrap().text(), "one");
     press(&mut vim, &mut buffer, Key::ch('x'));
-    assert_eq!(vim.query().unwrap().text(), "onex", "letters are query text");
-    assert_eq!(buffer.text(), "one two one", "the query never writes to the buffer");
+    assert_eq!(
+        vim.query().unwrap().text(),
+        "onex",
+        "letters are query text"
+    );
+    assert_eq!(
+        buffer.text(),
+        "one two one",
+        "the query never writes to the buffer"
+    );
 }
 
 #[rstest]
@@ -853,8 +890,16 @@ fn given_a_query_when_escape_arrives_then_the_caret_goes_back_where_it_was() {
     assert_eq!(buffer.caret(), 4);
     press(&mut vim, &mut buffer, Key::escape());
     assert!(vim.query().is_none());
-    assert_eq!(buffer.caret(), 0, "a cancelled query leaves the caret alone");
-    assert_eq!(buffer.text(), "one two", "a query never writes to the buffer");
+    assert_eq!(
+        buffer.caret(),
+        0,
+        "a cancelled query leaves the caret alone"
+    );
+    assert_eq!(
+        buffer.text(),
+        "one two",
+        "a query never writes to the buffer"
+    );
 }
 
 #[rstest]
@@ -893,7 +938,11 @@ fn given_the_caret_inside_a_word_when_ciw_arrives_then_the_whole_word_goes() {
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(5); // inside "two"
     keys(&mut vim, &mut buffer, "ciw");
-    assert_eq!(buffer.text(), "one  three", "iw takes the whole word, not just the tail");
+    assert_eq!(
+        buffer.text(),
+        "one  three",
+        "iw takes the whole word, not just the tail"
+    );
     assert_eq!(vim.mode(), Mode::Insert, "c still opens insert");
     assert_eq!(register(&vim, '"'), Some("two"));
 }
@@ -915,7 +964,11 @@ fn given_a_word_when_daw_arrives_then_the_trailing_space_goes_too() {
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(5);
     keys(&mut vim, &mut buffer, "daw");
-    assert_eq!(buffer.text(), "one three", "aw takes the word and one blank after it");
+    assert_eq!(
+        buffer.text(),
+        "one three",
+        "aw takes the word and one blank after it"
+    );
     assert_eq!(register(&vim, '"'), Some("two "));
 }
 
@@ -926,7 +979,11 @@ fn given_the_last_word_when_daw_arrives_then_the_space_before_it_goes() {
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(5);
     keys(&mut vim, &mut buffer, "daw");
-    assert_eq!(buffer.text(), "one", "aw takes the space before a trailing word");
+    assert_eq!(
+        buffer.text(),
+        "one",
+        "aw takes the space before a trailing word"
+    );
     assert_eq!(register(&vim, '"'), Some(" two"));
 }
 
@@ -950,7 +1007,11 @@ fn given_a_count_before_ciw_when_it_runs_then_that_many_words_go() {
     buffer.set_caret(0);
     keys(&mut vim, &mut buffer, "d2aw");
     assert_eq!(buffer.text(), "three four", "a count repeats the object");
-    assert_eq!(register(&vim, '"'), Some("two "), "the last taken words are kept");
+    assert_eq!(
+        register(&vim, '"'),
+        Some("two "),
+        "the last taken words are kept"
+    );
 }
 
 #[rstest]
@@ -983,7 +1044,11 @@ fn given_the_caret_on_a_quote_when_di_quote_arrives_then_the_text_inside_goes() 
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(0); // on the opening quote
     keys(&mut vim, &mut buffer, "di\"");
-    assert_eq!(buffer.text(), "\"\"", "standing on the quote still finds the pair");
+    assert_eq!(
+        buffer.text(),
+        "\"\"",
+        "standing on the quote still finds the pair"
+    );
 }
 
 #[rstest]
@@ -993,7 +1058,11 @@ fn given_the_caret_inside_parens_when_ci_paren_arrives_then_the_text_inside_goes
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(7); // inside (a, b)
     keys(&mut vim, &mut buffer, "ci(");
-    assert_eq!(buffer.text(), "call()", "i( takes the text inside the parens");
+    assert_eq!(
+        buffer.text(),
+        "call()",
+        "i( takes the text inside the parens"
+    );
     assert_eq!(register(&vim, '"'), Some("a, b"));
 }
 
@@ -1037,7 +1106,11 @@ fn given_a_jump_to_the_close_when_percent_arrives_again_then_it_comes_back() {
     press(&mut vim, &mut buffer, Key::ch('%'));
     assert_eq!(buffer.caret(), 9);
     press(&mut vim, &mut buffer, Key::ch('%'));
-    assert_eq!(buffer.caret(), 4, "a second jump comes back to the open paren");
+    assert_eq!(
+        buffer.caret(),
+        4,
+        "a second jump comes back to the open paren"
+    );
 }
 
 #[rstest]
@@ -1047,7 +1120,11 @@ fn given_the_caret_on_a_close_bracket_when_percent_arrives_then_it_jumps_to_the_
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(5); // on ']'
     press(&mut vim, &mut buffer, Key::ch('%'));
-    assert_eq!(buffer.caret(), 1, "jumping back lands on the opening bracket");
+    assert_eq!(
+        buffer.caret(),
+        1,
+        "jumping back lands on the opening bracket"
+    );
 }
 
 #[rstest]
@@ -1102,7 +1179,11 @@ fn given_a_blank_after_the_paragraph_when_dap_arrives_then_the_blank_goes_too() 
     press(&mut vim, &mut buffer, Key::escape());
     buffer.set_caret(1); // in the first paragraph
     keys(&mut vim, &mut buffer, "dap");
-    assert_eq!(buffer.text(), "three\nfour", "ap takes the separator as well");
+    assert_eq!(
+        buffer.text(),
+        "three\nfour",
+        "ap takes the separator as well"
+    );
     assert_eq!(register(&vim, '"'), Some("one\ntwo\n\n"));
 }
 
@@ -1185,7 +1266,11 @@ fn given_lines_marked_when_shift_right_arrives_then_every_marked_line_is_indente
     press(&mut vim, &mut buffer, Key::ch('j'));
     press(&mut vim, &mut buffer, Key::ch('>'));
     assert_eq!(buffer.text(), "    one\n    two\nthree");
-    assert_eq!(vim.mode(), Mode::Normal, "a line-wise edit leaves visual mode");
+    assert_eq!(
+        vim.mode(),
+        Mode::Normal,
+        "a line-wise edit leaves visual mode"
+    );
 }
 
 #[rstest]
@@ -1194,10 +1279,7 @@ fn given_a_line_with_repeats_when_colon_s_substitutes_then_that_line_changes() {
     let mut buffer = Buffer::new("one two one\nthree one");
     press(&mut vim, &mut buffer, Key::escape());
     keys(&mut vim, &mut buffer, ":s/one/xxx");
-    assert_eq!(
-        press(&mut vim, &mut buffer, Key::enter()),
-        Outcome::Handled
-    );
+    assert_eq!(press(&mut vim, &mut buffer, Key::enter()), Outcome::Handled);
     assert_eq!(buffer.text(), "xxx two xxx\nthree one");
 }
 
@@ -1324,7 +1406,11 @@ fn given_a_selection_drawn_backwards_when_gv_arrives_then_the_anchor_stays_at_th
     buffer.set_caret(4);
     press(&mut vim, &mut buffer, Key::ch('v'));
     press(&mut vim, &mut buffer, Key::ch('b'));
-    assert_eq!(buffer.mark(), Some(4), "the anchor stayed where v was pressed");
+    assert_eq!(
+        buffer.mark(),
+        Some(4),
+        "the anchor stayed where v was pressed"
+    );
     assert_eq!(buffer.caret(), 0, "the caret ran back to the word's start");
     press(&mut vim, &mut buffer, Key::escape());
     keys(&mut vim, &mut buffer, "gv");
@@ -1569,7 +1655,11 @@ fn given_a_yanked_block_when_p_arrives_then_the_register_still_holds_the_columns
     press(&mut vim, &mut buffer, Key::ch('y'));
     buffer.set_caret(4);
     press(&mut vim, &mut buffer, Key::ch('p'));
-    assert_eq!(register(&vim, '"'), Some("o\nt"), "paste does not eat the register");
+    assert_eq!(
+        register(&vim, '"'),
+        Some("o\nt"),
+        "paste does not eat the register"
+    );
 }
 
 #[rstest]
@@ -1621,7 +1711,11 @@ fn given_a_jump_when_two_single_quotes_arrive_then_the_caret_returns_to_the_last
     buffer.set_caret(4);
     press(&mut vim, &mut buffer, Key::ch('G'));
     keys(&mut vim, &mut buffer, "''");
-    assert_eq!(buffer.caret(), 4, "the last jump's origin is back under the caret");
+    assert_eq!(
+        buffer.caret(),
+        4,
+        "the last jump's origin is back under the caret"
+    );
 }
 
 #[rstest]
@@ -1648,6 +1742,79 @@ fn given_a_jump_when_tab_arrives_in_normal_mode_then_it_steps_forward() {
     let end = buffer.caret();
     press(&mut vim, &mut buffer, Key::ch('o').ctrl());
     assert_eq!(buffer.caret(), 0);
-    assert_eq!(press(&mut vim, &mut buffer, Key::new(Code::Tab)), Outcome::Handled);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::new(Code::Tab)),
+        Outcome::Handled
+    );
     assert_eq!(buffer.caret(), end, "Tab is C-i where a terminal sends it");
+}
+
+#[rstest]
+fn given_normal_mode_when_capital_r_arrives_then_replace_mode_begins_and_keys_overwrite() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('R')), Outcome::Handled);
+    assert_eq!(vim.mode(), Mode::Replace, "R opened replace mode");
+    keys(&mut vim, &mut buffer, "XYZ");
+    assert_eq!(
+        buffer.text(),
+        "XYZ two",
+        "keys overwrote instead of inserting"
+    );
+    assert_eq!(buffer.caret(), 3, "the caret stepped over what it covered");
+}
+
+#[rstest]
+fn given_replace_mode_when_escape_arrives_then_normal_mode_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('R'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::escape()),
+        Outcome::Handled
+    );
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_replace_mode_when_backspace_arrives_then_the_caret_steps_back_without_deleting() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('R'));
+    keys(&mut vim, &mut buffer, "ab");
+    assert_eq!(buffer.caret(), 2);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::new(Code::Backspace)),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.caret(), 1, "backspace stepped back in replace mode");
+    assert_eq!(buffer.text(), "abe", "nothing was taken away");
+}
+
+#[rstest]
+fn given_replace_mode_at_a_line_break_when_a_character_arrives_then_it_is_written_before_the_break()
+{
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("ab\ncd");
+    buffer.set_caret(2);
+    press(&mut vim, &mut buffer, Key::ch('R'));
+    keys(&mut vim, &mut buffer, "XY");
+    assert_eq!(buffer.text(), "abXY\ncd", "the break was not covered");
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_a_finished_replace_when_dot_arrives_then_the_same_overwrites_repeat() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "RXY");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), "XYe two");
+    buffer.set_caret(4);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('.')), Outcome::Handled);
+    assert_eq!(buffer.text(), "XYe XYo", "the replace session played back");
 }

@@ -1,8 +1,8 @@
 //! The state a draft carries between keys, and the shape a host draws for a
 //! live selection. Construction and accessors only; the key logic lives in
 //! [`super::dispatch`] and the selection verbs in [`super::visual`].
-use crate::*;
 use crate::text::block_geometry;
+use crate::*;
 
 /// How many places back a hand can walk. Past that, the oldest is forgotten.
 const JUMP_LIMIT: usize = 32;
@@ -142,7 +142,7 @@ impl Vim {
     /// The table the current mode reads from.
     pub fn map(&self) -> KeyMap {
         match self.mode {
-            Mode::Insert => insert(),
+            Mode::Insert | Mode::Replace => insert(),
             Mode::Normal | Mode::Visual | Mode::VisualLine | Mode::VisualBlock => normal(),
         }
     }
@@ -151,20 +151,21 @@ impl Vim {
     /// try to paint a rectangle from [`Vim::selection`]-style answers.
     pub fn selection_shape(&self, buffer: &Buffer) -> SelectionShape {
         match self.mode {
-            Mode::VisualBlock => block_geometry(buffer).map_or(SelectionShape::None, |g| {
-                SelectionShape::Block {
+            Mode::VisualBlock => {
+                block_geometry(buffer).map_or(SelectionShape::None, |g| SelectionShape::Block {
                     first_line: g.0,
                     last_line: g.1,
                     first_column: g.2,
                     last_column: g.3,
-                }
-            }),
-            Mode::VisualLine => self
-                .marked_lines(buffer)
-                .map_or(SelectionShape::None, |(from, to)| SelectionShape::Lines {
-                    from,
-                    to,
-                }),
+                })
+            }
+            Mode::VisualLine => {
+                self.marked_lines(buffer)
+                    .map_or(SelectionShape::None, |(from, to)| SelectionShape::Lines {
+                        from,
+                        to,
+                    })
+            }
             Mode::Visual => match buffer.selection() {
                 Some((from, to)) => SelectionShape::Characters { from, to },
                 None => SelectionShape::None,

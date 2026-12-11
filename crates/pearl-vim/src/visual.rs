@@ -73,7 +73,7 @@ impl Vim {
             self.mode = Mode::Normal;
             return Outcome::Handled;
         }
-        if self.mode == Mode::Insert {
+        if matches!(self.mode, Mode::Insert | Mode::Replace) {
             return Outcome::Ignored;
         }
         self.mode = Mode::VisualBlock;

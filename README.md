@@ -58,6 +58,13 @@ one run of text.
 (`gUU`) or the current mark. They rewrite the span without killing it: no
 register is touched and no insert begins.
 
+`R` writes over characters in place, the way `r` writes over just one: a
+character takes the one under the caret and the caret steps past it, without
+pushing the rest of the line along. A line break is never covered -- at the
+edge of a line the new character is written before it -- and `Backspace`
+steps back over what was written without taking it away. `Esc` returns to
+Normal and `.` repeats a finished session.
+
 `:s/old/new` and `:%s/old/new` write a replacement over every match, on the
 caret's line or in the whole draft. The two halves stay separate in `Query`,
 so a host reads `prompt`, `text` and `replacement()` and draws the command
@@ -77,7 +84,7 @@ and its target is the target's count.
 release adds; it does not change what is already here.
 
 `Command` grows when an editor learns a verb, and `Mode` grows when vim
-gains one -- Replace is the next. `Register` grows when a register learns
+gains one -- Replace arrived as `Mode::Replace`. `Register` grows when a register learns
 to hold something new, and the macro mode is the next one. Both are `#[non_exhaustive]`, so a host
 writes one `_` arm once and a new one arrives without a new release of the
 host.

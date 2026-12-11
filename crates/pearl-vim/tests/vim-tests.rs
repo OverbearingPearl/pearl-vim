@@ -1187,3 +1187,70 @@ fn given_lines_marked_when_shift_right_arrives_then_every_marked_line_is_indente
     assert_eq!(buffer.text(), "    one\n    two\nthree");
     assert_eq!(vim.mode(), Mode::Normal, "a line-wise edit leaves visual mode");
 }
+
+#[rstest]
+fn given_a_line_with_repeats_when_colon_s_substitutes_then_that_line_changes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two one\nthree one");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, ":s/one/xxx");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::enter()),
+        Outcome::Handled
+    );
+    assert_eq!(buffer.text(), "xxx two xxx\nthree one");
+}
+
+#[rstest]
+fn given_many_lines_when_colon_percent_s_substitutes_then_every_line_changes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two\ntwo one");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, ":%s/one/xxx");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "xxx two\ntwo xxx");
+}
+
+#[rstest]
+fn given_chinese_when_substituting_then_characters_are_matched() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("队列任务队列");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, ":s/队列/列队");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "列队任务列队");
+}
+
+#[rstest]
+fn given_a_substitution_when_escape_arrives_then_the_draft_is_untouched() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5);
+    keys(&mut vim, &mut buffer, ":s/one/xxx");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), "one two");
+    assert_eq!(buffer.caret(), 5, "escape brings the hand home");
+}
+
+#[rstest]
+fn given_an_empty_search_when_enter_arrives_then_nothing_is_written() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, ":s//xxx");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "one two", "an empty search changes nothing");
+}
+
+#[rstest]
+fn given_a_substitution_being_typed_when_the_query_is_read_then_the_replacement_is_visible() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, ":s/one/xxx");
+    let query = vim.query().expect("a substitution is live");
+    assert_eq!(query.prompt(), ":s/");
+    assert_eq!(query.text(), "one");
+    assert_eq!(query.replacement(), Some("xxx"));
+}

@@ -6,10 +6,11 @@ state machine.
 Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the common
 pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); tags are not
 here. `%` hops to the other half of a pair, `*`/`#` search the word under the
-caret, and `>>`/`<<` indent or outdent whole lines by four spaces. What is
-here is the shape -- a mode decides what a key means, an operator takes a
-target, a count repeats it, `.` does the last change again -- because that
-shape is what a person's hands remember.
+caret, and `>>`/`<<` indent or outdent whole lines by four spaces. `:s/old/new`
+replaces every match on the current line, `:%s/old/new` in the whole draft.
+What is here is the shape -- a mode decides what a key means, an operator
+takes a target, a count repeats it, `.` does the last change again -- because
+that shape is what a person's hands remember.
 
 `q{register}` records keys and `@{register}` plays them; a replay stops where
 a command is meant for the host, because a macro that submits a task is a
@@ -36,6 +37,13 @@ editor owns the query, the host owns the screen.
 same search, forward or backward; what they set, `n` and `N` repeat. `>>` and
 `<<` indent or outdent whole lines, taking a count of lines or every line a
 mark touches. Neither needs more of the host than the keys it already sends.
+
+`:s/old/new` and `:%s/old/new` write a replacement over every match, on the
+caret's line or in the whole draft. The two halves stay separate in `Query`,
+so a host reads `prompt`, `text` and `replacement()` and draws the command
+line without guessing where one half ends. `Enter` writes, `Esc` calls the
+whole thing off. Matches are found with `pearl-text`'s `find_all`, so a
+Chinese replacement counts characters; an empty search writes nothing.
 
 Vim's words are not the plain field's words: `w`, `b` and `e` treat a run
 of letters, digits and underscores as one word and a run of any other

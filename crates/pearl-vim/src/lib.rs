@@ -4,10 +4,11 @@
 //! Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the
 //! common pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`);
 //! tags are not here. `%` hops to the other half of a pair, `*`/`#` search
-//! the word under the caret, and `>>`/`<<` indent whole lines. What is here
-//! is the shape -- a mode decides what a key means, an operator takes a
-//! target, a count repeats it, `.` does the last change again -- because that
-//! shape is what a person's hands remember.
+//! the word under the caret, and `>>`/`<<` indent whole lines. `:s/old/new`
+//! replaces every match on the current line, `:%s/old/new` in the whole
+//! draft. What is here is the shape -- a mode decides what a key means, an
+//! operator takes a target, a count repeats it, `.` does the last change
+//! again -- because that shape is what a person's hands remember.
 //!
 //! `q{register}` records the keys that follow into a register and
 //! `@{register}` plays them back; `@@` plays the one played last. A replay
@@ -27,7 +28,9 @@
 
 use std::collections::BTreeMap;
 
-use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Query, Unreachable, find};
+use pearl_text::{
+    Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Query, Unreachable, find, find_all,
+};
 
 /// The register a verb uses when no `"` named one.
 const UNNAMED: char = '"';
@@ -99,7 +102,7 @@ impl Register {
 }
 
 /// What a sequence is waiting for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
     /// `g`, `d`, `c` or `y`, waiting for the key that completes it. `named`
     /// is the register a leading `"a` chose, kept for the second key.
@@ -124,6 +127,9 @@ enum Pending {
     Replace,
     /// `@`, waiting for the register to play.
     Play,
+    /// `:`, waiting for an ex command; the first slash turns `s` or `%s` into
+    /// a substitution and opens its two halves.
+    Ex(String),
 }
 
 /// Vim's state that a buffer does not hold: the mode, the sequence being
@@ -163,6 +169,10 @@ pub struct Vim {
     last_query: Option<Query>,
     /// Where the caret stood when the query began, to come back to on escape.
     query_origin: usize,
+    /// A substitution reaches the caret's line, or the whole draft with `%`.
+    substitute_all: bool,
+    /// Which half of a substitution the hand is filling in.
+    in_replacement: bool,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
     /// which no verb of this editor's wrote. It is mirrored into the unnamed
     /// register whenever it changes.
@@ -197,6 +207,8 @@ impl Vim {
             query: None,
             last_query: None,
             query_origin: 0,
+            substitute_all: false,
+            in_replacement: false,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -226,6 +238,8 @@ impl Vim {
             query: None,
             last_query: None,
             query_origin: 0,
+            substitute_all: false,
+            in_replacement: false,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -457,12 +471,101 @@ impl Vim {
         outcome
     }
 
+    /// `:` then `s` or `%s` then `/`: open a substitution. The search half
+    /// shows its matches as a plain query does; the replacement half waits
+    /// until enter writes it into the chosen stretch.
+    fn begin_substitute(&mut self, all: bool, buffer: &mut Buffer) -> Outcome {
+        self.query = Some(Query::new_replace(
+            if all { ":%s/" } else { ":s/" },
+            false,
+        ));
+        self.query_origin = buffer.caret();
+        self.substitute_all = all;
+        self.in_replacement = false;
+        Outcome::Handled
+    }
+
+    /// One key in a substitution. The second slash moves the hand from the
+    /// search half to the replacement; enter writes both into the draft.
+    fn substitute_key(&mut self, key: Key, buffer: &mut Buffer) -> Outcome {
+        match key.code {
+            Code::Enter => return self.apply_substitute(buffer),
+            Code::Escape => return self.cancel_query(buffer),
+            Code::Char('/') if !key.ctrl && !key.alt && !self.in_replacement => {
+                self.in_replacement = true;
+                return Outcome::Handled;
+            }
+            Code::Backspace => {
+                let query = self.query.as_mut().expect("a query is live");
+                if self.in_replacement {
+                    query.pop_replacement();
+                } else {
+                    query.pop();
+                }
+            }
+            Code::Char(c) if !key.ctrl && !key.alt => {
+                let query = self.query.as_mut().expect("a query is live");
+                if self.in_replacement {
+                    query.push_replacement(c);
+                } else {
+                    query.push(c);
+                }
+            }
+            _ => return Outcome::Ignored,
+        }
+        if self.in_replacement {
+            Outcome::Handled
+        } else {
+            self.search_query(buffer)
+        }
+    }
+
+    /// Write the replacement over every match in the caret's line, or over
+    /// the whole draft for `:%s`. Matches are found first and rewritten back
+    /// to front, so one rewrite cannot move a range still to come. An empty
+    /// search writes nothing.
+    fn apply_substitute(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.query.as_ref() else {
+            return Outcome::Ignored;
+        };
+        let needle: Vec<char> = query.text().chars().collect();
+        let replacement = query.replacement().unwrap_or("").to_string();
+        if needle.is_empty() {
+            self.query = None;
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let (start, end) = if self.substitute_all {
+            (0, chars.len())
+        } else {
+            buffer.line_range(buffer.caret())
+        };
+        let spans = find_all(&chars[start..end], &needle);
+        if spans.is_empty() {
+            self.query = None;
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
+        for (from, to) in spans.into_iter().rev() {
+            buffer.cut(start + from, start + to);
+            buffer.set_caret(start + from);
+            buffer.insert(&replacement);
+        }
+        self.query = None;
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+
     /// One key while a query is live. Letters grow the query, backspace takes
     /// one back, enter keeps the match and escape returns to where the hand
     /// began. Every change re-runs the search from the origin, so a shorter
     /// query finds the same first match a longer one did rather than drifting
     /// forward from wherever the caret had landed.
     fn query_key(&mut self, key: Key, buffer: &mut Buffer) -> Outcome {
+        if self.query.as_ref().is_some_and(|q| q.replacement().is_some()) {
+            return self.substitute_key(key, buffer);
+        }
         match key.code {
             Code::Enter => return self.confirm_query(buffer),
             Code::Escape => return self.cancel_query(buffer),
@@ -627,6 +730,22 @@ impl Vim {
                 Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer),
                 _ => Outcome::Ignored,
             },
+            Pending::Ex(mut typed) => match key.code {
+                Code::Char('/') if !key.ctrl && !key.alt => {
+                    let all = match typed.as_str() {
+                        "s" => false,
+                        "%s" => true,
+                        _ => return Outcome::Ignored,
+                    };
+                    self.begin_substitute(all, buffer)
+                }
+                Code::Char(c) if !key.ctrl && !key.alt && typed.len() < 2 => {
+                    typed.push(c);
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
+                _ => Outcome::Ignored,
+            },
         }
     }
 
@@ -708,6 +827,10 @@ impl Vim {
         named: Option<char>,
     ) -> Outcome {
         if !key.ctrl && !key.alt {
+            if let Code::Char(':') = key.code {
+                self.pending = Some(Pending::Ex(String::new()));
+                return Outcome::Handled;
+            }
             if let Code::Char(c @ ('/' | '?')) = key.code {
                 self.query = Some(Query::new(if c == '/' { "/" } else { "?" }, c == '?'));
                 self.query_origin = buffer.caret();
@@ -1963,6 +2086,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         (";|,", "repeat the last find, or go the other way"),
         ("/|?", "search forward or back; type, Enter confirms, Esc cancels"),
         ("n|N", "find the query again, going the other way with N"),
+        (
+            ":s/old/new|:%s/old/new",
+            "replace every match on this line or in the whole draft",
+        ),
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
         (

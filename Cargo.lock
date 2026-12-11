@@ -96,7 +96,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "pearl-text"
 version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-text.git#7b3d8f84b24903de3173a8fc00bf584b1b609505"
+source = "git+https://github.com/OverbearingPearl/pearl-text.git#87df537c8e628e6d4aef85eb3f7aaa00dab47950"
 
 [[package]]
 name = "pearl-vim"

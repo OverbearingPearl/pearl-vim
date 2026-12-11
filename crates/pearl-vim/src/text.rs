@@ -1,0 +1,272 @@
+//! Character-level algorithms shared by the verbs: pairing, word and
+//! paragraph spans, line and block geometry, case, and block insertion. No
+//! editor state here -- only slices of `char` and absolute positions.
+use pearl_text::{Buffer, Outcome};
+
+/// The pairs vim's `%` and the paired text objects know about.
+pub(crate) const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
+
+/// The other half of the pair under the caret. For an opener we look
+/// ahead, for a closer we look back; a symmetric quote standing on the
+/// symbol finds the next one, or the previous when there is no next.
+pub(crate) fn pair_partner(chars: &[char], caret: usize) -> Option<usize> {
+    let at = caret.min(chars.len().saturating_sub(1));
+    let c = *chars.get(at)?;
+    for &(open, close) in &PAIRS {
+        if c == open && open != close {
+            return (at + 1..chars.len()).find(|&i| chars[i] == close);
+        }
+        if c == close && open != close {
+            return (0..at).rev().find(|&i| chars[i] == open);
+        }
+    }
+    if c == '"' || c == '\'' {
+        if let Some(next) = (at + 1..chars.len()).find(|&i| chars[i] == c) {
+            return Some(next);
+        }
+        return (0..at).rev().find(|&i| chars[i] == c);
+    }
+    None
+}
+
+/// A paired object: the nearest `open` before the caret, and the matching
+/// `close` after it. For a symmetric pair (a quote) standing on the symbol
+/// counts as the left edge. `i` takes what is between, `a` the symbols too.
+pub(crate) fn paired_span(
+    chars: &[char],
+    caret: usize,
+    open: char,
+    close: char,
+    inner: bool,
+) -> Option<(usize, usize)> {
+    let len = chars.len();
+    let at = caret.min(len);
+    let symmetric = open == close;
+    let left = if symmetric && at < len && chars[at] == open {
+        at
+    } else {
+        (0..=at).rev().find(|&i| i < len && chars[i] == open)?
+    };
+    let right = (left + 1..len).find(|&i| chars[i] == close)?;
+    Some(if inner { (left + 1, right) } else { (left, right + 1) })
+}
+
+/// The word under the caret. `iw` is just that run of characters. `aw`
+/// takes one blank with it: the one after when there is one, otherwise the
+/// one before. On a blank the object is that run of blanks, which is what
+/// vim's `iw` does too.
+pub(crate) fn word_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)> {
+    let len = chars.len();
+    let at = caret.min(len);
+    if at >= len {
+        return None;
+    }
+    let kind = class(chars[at]);
+    let mut from = at;
+    let mut to = at;
+    while from > 0 && class(chars[from - 1]) == kind {
+        from -= 1;
+    }
+    while to < len && class(chars[to]) == kind {
+        to += 1;
+    }
+    if inner || kind == 0 {
+        return Some((from, to));
+    }
+    // `aw` on a word: prefer the blank after it.
+    if to < len && chars[to].is_whitespace() {
+        let mut end = to;
+        while end < len && chars[end].is_whitespace() {
+            end += 1;
+        }
+        Some((from, end))
+    } else if from > 0 && chars[from - 1].is_whitespace() {
+        let mut start = from;
+        while start > 0 && chars[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        Some((start, to))
+    } else {
+        Some((from, to))
+    }
+}
+
+/// Where an absolute character index sits as a line and a column. Both are
+/// zero-based, and a break belongs to the line it ends.
+pub(crate) fn line_column(chars: &[char], at: usize) -> (usize, usize) {
+    let at = at.min(chars.len());
+    let line = chars[..at].iter().filter(|&&c| c == '\n').count();
+    let start = chars[..at]
+        .iter()
+        .rposition(|&c| c == '\n')
+        .map_or(0, |i| i + 1);
+    (line, at - start)
+}
+
+/// The character bounds of line `line`, with its break excluded.
+pub(crate) fn line_bounds(chars: &[char], line: usize) -> Option<(usize, usize)> {
+    let mut start = 0;
+    let mut current = 0;
+    for (i, &c) in chars.iter().enumerate() {
+        if current == line {
+            let end = chars[i..]
+                .iter()
+                .position(|&c| c == '\n')
+                .map_or(chars.len(), |at| i + at);
+            return Some((start, end));
+        }
+        if c == '\n' {
+            current += 1;
+            start = i + 1;
+        }
+    }
+    (current == line).then_some((start, chars.len()))
+}
+
+/// The rows and columns a block covers, in ascending order. Character
+/// columns are inclusive, the same way vim counts a visual block's width.
+pub(crate) fn block_geometry(buffer: &Buffer) -> Option<(usize, usize, usize, usize)> {
+    let anchor = buffer.mark()?;
+    let caret = buffer.caret();
+    let chars: Vec<char> = buffer.text().chars().collect();
+    let (anchor_line, anchor_col) = line_column(&chars, anchor);
+    let (caret_line, caret_col) = line_column(&chars, caret);
+    Some((
+        anchor_line.min(caret_line),
+        anchor_line.max(caret_line),
+        anchor_col.min(caret_col),
+        anchor_col.max(caret_col),
+    ))
+}
+
+/// A paragraph: the run of non-blank lines the caret sits in. `ip` takes
+/// those lines with their breaks; `ap` also takes the blank run after them,
+/// or, when there is none, the one before. A caret already on a blank line
+/// takes that line alone.
+pub(crate) fn paragraph_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)> {
+    let len = chars.len();
+    if len == 0 {
+        return None;
+    }
+    let at = caret.min(len - 1);
+    let blank = |from: usize, to: usize| {
+        chars
+            .get(from..to)
+            .is_some_and(|line| line.iter().all(|c| c.is_whitespace()))
+    };
+
+    let start = line_start(chars, at);
+    let end = line_end(chars, at);
+    if blank(start, end) {
+        return Some((start, (end + 1).min(len)));
+    }
+
+    let mut from = start;
+    while from > 0 {
+        let previous_end = from - 1;
+        let previous_start = line_start(chars, previous_end);
+        if blank(previous_start, previous_end) {
+            break;
+        }
+        from = previous_start;
+    }
+    let mut to = end;
+    loop {
+        let next_start = (to + 1).min(len);
+        if next_start >= len {
+            break;
+        }
+        let next_end = line_end(chars, next_start);
+        if blank(next_start, next_end) {
+            break;
+        }
+        to = next_end;
+    }
+    let inner_to = (to + 1).min(len);
+    if inner {
+        return Some((from, inner_to));
+    }
+
+    let mut after = inner_to;
+    while after < len {
+        let end = line_end(chars, after);
+        if !blank(after, end) {
+            break;
+        }
+        after = (end + 1).min(len);
+    }
+    if after > inner_to {
+        return Some((from, after));
+    }
+    let mut before = from;
+    while before > 0 {
+        let previous_end = before - 1;
+        let previous_start = line_start(chars, previous_end);
+        if !blank(previous_start, previous_end) {
+            break;
+        }
+        before = previous_start;
+    }
+    Some((before, inner_to))
+}
+
+/// Change the case of a span in place and leave the caret at its far end.
+/// A case change is not a kill: nothing goes to a register, the mark is
+/// lifted, and the buffer's own undo keeps one step for it. `~` turns each
+/// character over, leaving the ones with no case alone.
+pub(crate) fn turn_case_span(
+    buffer: &mut Buffer,
+    chars: &[char],
+    from: usize,
+    to: usize,
+    how: char,
+) -> Outcome {
+    let turned: String = match how {
+        'U' => chars[from..to].iter().collect::<String>().to_uppercase(),
+        'u' => chars[from..to].iter().collect::<String>().to_lowercase(),
+        _ => chars[from..to]
+            .iter()
+            .map(|c| {
+                if c.is_uppercase() {
+                    c.to_lowercase().collect::<String>()
+                } else {
+                    c.to_uppercase().collect::<String>()
+                }
+            })
+            .collect(),
+    };
+    let end = from + turned.chars().count();
+    buffer.cut(from, to);
+    buffer.set_caret(from);
+    buffer.insert(&turned);
+    buffer.set_caret(end);
+    buffer.clear_mark();
+    Outcome::Handled
+}
+
+/// Which of vim's three kinds a character belongs to: blank, word, or other.
+pub(crate) fn class(c: char) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
+    }
+}
+
+pub(crate) fn line_start(chars: &[char], from: usize) -> usize {
+    let mut at = from.min(chars.len());
+    while at > 0 && chars[at - 1] != '\n' {
+        at -= 1;
+    }
+    at
+}
+
+pub(crate) fn line_end(chars: &[char], from: usize) -> usize {
+    let mut at = from.min(chars.len());
+    while at < chars.len() && chars[at] != '\n' {
+        at += 1;
+    }
+    at
+}

@@ -1,0 +1,620 @@
+//! The dispatcher: one key becomes one outcome. The wrapper that watches for
+//! `.` changes, the two-key sequences, and the table of host commands all meet
+//! here; the verbs themselves are in [`super::edit`] and [`super::query`].
+use crate::*;
+use crate::motion::Motion;
+
+impl Vim {
+    /// Answer one key. The wrapper watches what the key did to the buffer so
+    /// `.` can play back the last change; keys arriving from a replay answer
+    /// through `handle_one` below and never become a change of their own.
+    pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        self.remember_visual(buffer);
+        if self.repeating || self.depth > 0 || self.query.is_some() {
+            return self.handle_one(key, buffer, map);
+        }
+        // A `.` in Normal manages `last_change` itself; in Insert it is a
+        // full stop like any other letter.
+        if self.mode == Mode::Normal
+            && !key.ctrl
+            && !key.alt
+            && key.code == Code::Char('.')
+        {
+            return self.handle_one(key, buffer, map);
+        }
+        let before = buffer.text().to_string();
+        let from_insert = self.mode == Mode::Insert;
+        let outcome = self.handle_one(key, buffer, map);
+        self.track(key, &before, from_insert, buffer, map, &outcome);
+        outcome
+    }
+    /// Decide whether a key belongs to the change being typed and commit the
+    /// change when it is finished: a completed command in Normal, or the
+    /// escape that leaves Insert. A motion, a host command, an undo and a
+    /// stray find leave the last change alone.
+    pub(crate) fn track(
+        &mut self,
+        key: Key,
+        before: &str,
+        from_insert: bool,
+        buffer: &Buffer,
+        map: &KeyMap,
+        outcome: &Outcome,
+    ) {
+        if matches!(outcome, Outcome::Host(_))
+            || matches!(map.on(key), Some(Command::Undo | Command::Redo))
+        {
+            self.change.clear();
+            return;
+        }
+        self.change.push(key);
+        if from_insert {
+            if self.mode == Mode::Normal {
+                // The escape that leaves Insert finishes the change only
+                // when something was written; a bare escape changes nothing.
+                if self.change.len() > 1 {
+                    self.commit();
+                } else {
+                    self.change.clear();
+                }
+            }
+            return;
+        }
+        if self.mode == Mode::Insert {
+            return;
+        }
+        // A number or a prefix is only the beginning of a command.
+        if self.pending.is_some() || self.count > 0 {
+            return;
+        }
+        if buffer.text() != before {
+            self.commit();
+        } else {
+            self.change.clear();
+        }
+    }
+    /// Keep the keys just tracked as the change `.` will repeat.
+    pub(crate) fn commit(&mut self) {
+        if !self.change.is_empty() {
+            self.last_change = std::mem::take(&mut self.change);
+        }
+    }
+    pub(crate) fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        if self.query.is_some() {
+            return self.query_key(key, buffer);
+        }
+        // The `q` that stops a recording is not part of it, and neither is
+        // anything typed while a sequence is half-done: those keys are
+        // recorded below, in the order they were pressed.
+        if self.recording.is_some()
+            && self.pending.is_none()
+            && self.mode == Mode::Normal
+            && key.code == Code::Char('q')
+            && !key.ctrl
+            && !key.alt
+        {
+            return self.stop_recording();
+        }
+        // A replay is not a key the hand pressed: it must not be written into
+        // a macro that is being recorded at the same time.
+        if !self.repeating {
+            if let Some((_, keys)) = self.recording.as_mut() {
+                keys.push(key);
+            }
+        }
+        if let Some(pending) = self.pending.take() {
+            return self.resume(pending, key, buffer, map);
+        }
+        if self.mode == Mode::Insert {
+            if key.code == Code::Escape {
+                self.mode = Mode::Normal;
+                return Outcome::Handled;
+            }
+            if let Some(command) = map.on(key) {
+                return self.run(command, buffer, None);
+            }
+            return match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => {
+                    buffer.insert(&c.to_string());
+                    Outcome::Handled
+                }
+                _ => Outcome::Ignored,
+            };
+        }
+        if let Code::Char(digit @ '0'..='9') = key.code {
+            if !key.ctrl && !key.alt && (digit != '0' || self.count > 0) {
+                let value = digit.to_digit(10).unwrap_or(0);
+                self.count = self.count.saturating_mul(10).saturating_add(value as usize);
+                return Outcome::Handled;
+            }
+        }
+        self.command(key, buffer, map, None)
+    }
+    /// The number typed before a command, and clear it. Nothing typed is one.
+    pub(crate) fn take_count(&mut self) -> usize {
+        std::mem::take(&mut self.count).max(1)
+    }
+    /// The key that completes what `"` or a two-key verb started.
+    pub(crate) fn resume(&mut self, pending: Pending, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        match pending {
+            Pending::BlockInsert { mut positions } => match key.code {
+                Code::Escape => {
+                    self.mode = Mode::Normal;
+                    Outcome::Handled
+                }
+                Code::Char(c) if !key.ctrl && !key.alt => {
+                    let piece = c.to_string();
+                    for at in &mut positions {
+                        buffer.set_caret(*at);
+                        buffer.insert(&piece);
+                        *at += 1;
+                    }
+                    self.pending = Some(Pending::BlockInsert { positions });
+                    Outcome::Handled
+                }
+                _ => {
+                    self.pending = Some(Pending::BlockInsert { positions });
+                    Outcome::Ignored
+                }
+            },
+            Pending::Prefix { key: prefix, named } => self.finish(prefix, named, key, buffer),
+            Pending::Object { verb, named, inner } => match key.code {
+                Code::Char(object) if !key.ctrl && !key.alt => {
+                    self.take_object(verb, buffer, named, inner, object)
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::Find { backwards, till } => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => {
+                    self.last_find = Some((c, backwards, till));
+                    self.find(c, backwards, till, buffer)
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::Mark => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => {
+                    self.marks.insert(name, buffer.caret());
+                    Outcome::Handled
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::Jump { line } => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => match self.marks.get(&name).copied() {
+                    Some(at) => {
+                        let at = if line { buffer.line_range(at).0 } else { at };
+                        buffer.set_caret(at);
+                        Outcome::Handled
+                    }
+                    None => Outcome::Ignored,
+                },
+                _ => Outcome::Ignored,
+            },
+            Pending::Name => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => {
+                    self.pending = Some(Pending::Named(name));
+                    Outcome::Handled
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::Named(name) => self.command(key, buffer, map, Some(name)),
+            Pending::Replace => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => self.replace(c, buffer),
+                _ => Outcome::Ignored,
+            },
+            Pending::Record => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => self.record(name),
+                _ => Outcome::Ignored,
+            },
+            Pending::Play => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer),
+                _ => Outcome::Ignored,
+            },
+            Pending::Ex(mut typed) => match key.code {
+                Code::Char('/') if !key.ctrl && !key.alt => {
+                    let all = match typed.as_str() {
+                        "s" => false,
+                        "%s" => true,
+                        _ => return Outcome::Ignored,
+                    };
+                    self.begin_substitute(all, buffer)
+                }
+                Code::Char(c) if !key.ctrl && !key.alt && typed.len() < 2 => {
+                    typed.push(c);
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
+                _ => Outcome::Ignored,
+            },
+        }
+    }
+    /// A key that is neither a mode nor the second half of a sequence: `"`
+    /// names a register, the operators wait for theirs, then the table.
+    /// `named` is the register a leading `"a` chose.
+    pub(crate) fn command(
+        &mut self,
+        key: Key,
+        buffer: &mut Buffer,
+        map: &KeyMap,
+        named: Option<char>,
+    ) -> Outcome {
+        // `C-v` is vim's block mark. It is caught before the table because
+        // the buffer's key map has no name for a rectangle.
+        if key.ctrl && !key.alt && key.code == Code::Char('v') {
+            return self.toggle_block(buffer);
+        }
+        if !key.ctrl && !key.alt {
+            if let Code::Char(':') = key.code {
+                self.pending = Some(Pending::Ex(String::new()));
+                return Outcome::Handled;
+            }
+            if let Code::Char(c @ ('/' | '?')) = key.code {
+                self.query = Some(Query::new(if c == '/' { "/" } else { "?" }, c == '?'));
+                self.query_origin = buffer.caret();
+                return Outcome::Handled;
+            }
+            if let Code::Char(c @ ('n' | 'N')) = key.code {
+                return self.repeat_query(c == 'n', buffer);
+            }
+            if let Code::Char('"') = key.code {
+                self.pending = Some(Pending::Name);
+                return Outcome::Handled;
+            }
+            if let Code::Char('q') = key.code {
+                self.pending = Some(Pending::Record);
+                return Outcome::Handled;
+            }
+            if let Code::Char('@') = key.code {
+                self.pending = Some(Pending::Play);
+                return Outcome::Handled;
+            }
+            if let Code::Char(c @ ('f' | 'F' | 't' | 'T')) = key.code {
+                self.pending = Some(Pending::Find {
+                    backwards: matches!(c, 'F' | 'T'),
+                    till: matches!(c, 't' | 'T'),
+                });
+                return Outcome::Handled;
+            }
+            if let Code::Char('m') = key.code {
+                self.pending = Some(Pending::Mark);
+                return Outcome::Handled;
+            }
+            if let Code::Char('`') = key.code {
+                self.pending = Some(Pending::Jump { line: false });
+                return Outcome::Handled;
+            }
+            if let Code::Char('\'') = key.code {
+                self.pending = Some(Pending::Jump { line: true });
+                return Outcome::Handled;
+            }
+            if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y' | '>' | '<')) = key.code {
+                if self.mode == Mode::VisualBlock && matches!(prefix, 'd' | 'c' | 'y') {
+                    return self.take_block(prefix, buffer, named);
+                }
+                if matches!(prefix, 'd' | 'c' | 'y') && self.mode != Mode::Normal {
+                    return self.take_line(prefix, buffer, named);
+                }
+                if matches!(prefix, '>' | '<') && self.mode != Mode::Normal {
+                    return self.shift_lines(prefix, buffer);
+                }
+                self.pending = Some(Pending::Prefix {
+                    key: prefix,
+                    named,
+                });
+                return Outcome::Handled;
+            }
+        }
+        // A line mark puts the anchor and the caret at the ends of the lines,
+        // so the caret the human is moving is put back before every motion:
+        // `j` from the end of a line is the wrong line.
+        if self.mode == Mode::VisualLine {
+            if let Some(cursor) = self.cursor {
+                buffer.set_caret(cursor);
+            }
+        }
+        // Vim's own verbs and motions: `w`, `b` and `e` count words the way
+        // vim counts them, not the way the plain field does, and `J`, `r`,
+        // `~`, `s`, `D` and `C` are verbs the buffer's vocabulary has no name
+        // for. They are answered here, in the style that means them.
+        if let Some(outcome) = self.own(key, buffer, named) {
+            if self.mode == Mode::VisualLine {
+                self.cursor = Some(buffer.caret());
+                self.mark_lines(buffer);
+            }
+            return outcome;
+        }
+        if let Some(command) = map.on(key) {
+            let outcome = self.run(command, buffer, named);
+            if self.mode == Mode::VisualLine
+                && !matches!(
+                    command,
+                    Command::Visual | Command::VisualLine | Command::Normal | Command::Cancel
+                )
+            {
+                self.cursor = Some(buffer.caret());
+                self.mark_lines(buffer);
+            }
+            return outcome;
+        }
+        Outcome::Ignored
+    }
+    /// The second key of a sequence.
+    pub(crate) fn finish(
+        &mut self,
+        prefix: char,
+        named: Option<char>,
+        key: Key,
+        buffer: &mut Buffer,
+    ) -> Outcome {
+        // `d3w`: a number between the verb and its target is the verb's own
+        // count, so the sequence keeps waiting for the target.
+        if let Code::Char(digit @ '0'..='9') = key.code {
+            if !key.ctrl && !key.alt {
+                let value = digit.to_digit(10).unwrap_or(0);
+                self.count = self.count.saturating_mul(10).saturating_add(value as usize);
+                self.pending = Some(Pending::Prefix {
+                    key: prefix,
+                    named,
+                });
+                return Outcome::Handled;
+            }
+        }
+        match (prefix, key.code) {
+            ('g', Code::Char('g')) => {
+                buffer.first();
+                Outcome::Handled
+            }
+            ('g', Code::Char('v')) => self.reselect(buffer),
+            ('g', Code::Char(c @ ('U' | 'u' | '~'))) => {
+                // In visual mode `gU` needs no third key: the mark is the
+                // target. Otherwise wait for the motion or object to take.
+                if self.mode == Mode::VisualBlock {
+                    self.take_block(c, buffer, named)
+                } else if self.mode != Mode::Normal {
+                    self.take_line(c, buffer, named)
+                } else {
+                    self.pending = Some(Pending::Prefix { key: c, named });
+                    Outcome::Handled
+                }
+            }
+            (prefix @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) if c == prefix => {
+                self.take_line(prefix, buffer, named)
+            }
+            (prefix @ ('>' | '<'), Code::Char(c)) if c == prefix => {
+                self.shift_lines(prefix, buffer)
+            }
+            (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c @ ('i' | 'a'))) => {
+                self.pending = Some(Pending::Object {
+                    verb,
+                    named,
+                    inner: c == 'i',
+                });
+                Outcome::Handled
+            }
+            (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) => {
+                let motion = match c {
+                    'w' => Some(if verb == 'c' {
+                        Motion::ChangeWord
+                    } else {
+                        Motion::Word
+                    }),
+                    'b' => Some(Motion::WordBack),
+                    'e' => Some(Motion::WordEnd),
+                    '$' => Some(Motion::LineEnd),
+                    '^' => Some(Motion::FirstNonBlank),
+                    '0' => Some(Motion::LineStart),
+                    _ => None,
+                };
+                match motion {
+                    Some(motion) => self.take_motion(verb, buffer, named, motion),
+                    None if self.mode == Mode::Visual => self.take_line(verb, buffer, named),
+                    None => Outcome::Ignored,
+                }
+            }
+            _ => Outcome::Ignored,
+        }
+    }
+    /// The keys vim answers that the buffer's vocabulary does not name.
+    pub(crate) fn own(&mut self, key: Key, buffer: &mut Buffer, named: Option<char>) -> Option<Outcome> {
+        if key.ctrl || key.alt {
+            return None;
+        }
+        let Code::Char(c) = key.code else {
+            return None;
+        };
+        if self.mode == Mode::VisualBlock {
+            match c {
+                'I' | 'A' => return Some(self.begin_block_insert(c, buffer)),
+                'o' => return Some(self.swap_block_corner(buffer)),
+                _ => {}
+            }
+        }
+        if c == '%' {
+            return Some(self.jump_pair(buffer));
+        }
+        if matches!(c, '*' | '#') {
+            return Some(self.search_word(c == '#', buffer));
+        }
+        let motion = match c {
+            'w' => Some(Motion::Word),
+            'b' => Some(Motion::WordBack),
+            'e' => Some(Motion::WordEnd),
+            '^' => Some(Motion::FirstNonBlank),
+            _ => None,
+        };
+        if let Some(motion) = motion {
+            let times = self.take_count();
+            // Setting the caret by hand drops a mark, and a motion in visual
+            // mode is the mark's other end: it is put back where it was. The
+            // mark itself, not the selection: a mark just made has no range
+            // yet, and `v` then `w` is what gives it one.
+            let mark = buffer.mark();
+            let mut at = buffer.caret();
+            for _ in 0..times {
+                let chars: Vec<char> = buffer.text().chars().collect();
+                at = motion.at(&chars, at);
+            }
+            buffer.set_caret(at);
+            if let Some(mark) = mark {
+                buffer.set_mark(mark);
+            }
+            return Some(Outcome::Handled);
+        }
+        if matches!(c, ';' | ',') {
+            return Some(self.repeat_find(c == ';', buffer));
+        }
+        if c == '.' {
+            return Some(self.repeat_change(buffer));
+        }
+        Some(match c {
+            'J' => self.join(buffer),
+            '~' => self.toggle_case(buffer),
+            's' => self.substitute(buffer, named),
+            'D' => self.take_to_line_end(buffer, named, false),
+            'C' => self.take_to_line_end(buffer, named, true),
+            'r' => {
+                self.pending = Some(Pending::Replace);
+                Outcome::Handled
+            }
+            _ => return None,
+        })
+    }
+    /// A count repeats the command. It is vim's multiplication arranged the
+    /// simple way: `3x` is `x` three times, and `3dd` is `dd` three times,
+    /// which is what a count before a whole-line verb means anyway.
+    pub(crate) fn run(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.run_once(command, buffer, named);
+            if matches!(outcome, Outcome::Host(_)) {
+                break;
+            }
+        }
+        outcome
+    }
+    pub(crate) fn run_once(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+        match command {
+            Command::Submit | Command::Leave => Outcome::Host(command),
+            Command::Cancel => {
+                buffer.clear_mark();
+                self.leave_lines();
+                Outcome::Host(Command::Cancel)
+            }
+            Command::Normal => {
+                self.mode = Mode::Normal;
+                buffer.clear_mark();
+                self.leave_lines();
+                Outcome::Handled
+            }
+            Command::InsertMode => {
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
+            Command::Append => {
+                buffer.right();
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
+            Command::InsertLineStart => {
+                buffer.line_start();
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
+            Command::AppendLineEnd => {
+                buffer.line_end();
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
+            Command::OpenBelow => {
+                buffer.line_end();
+                buffer.break_line();
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
+            Command::OpenAbove => {
+                buffer.line_start();
+                buffer.break_line();
+                buffer.up();
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
+            Command::Visual => {
+                match self.mode {
+                    Mode::Visual => {
+                        buffer.clear_mark();
+                        self.mode = Mode::Normal;
+                    }
+                    Mode::VisualLine => {
+                        // The mark becomes a run of characters from the line's
+                        // start to wherever the caret really is.
+                        buffer.clear_mark();
+                        self.mode = Mode::Visual;
+                        if let Some(cursor) = self.cursor.take() {
+                            buffer.set_caret(cursor);
+                            buffer.set_mark(cursor);
+                        }
+                        self.line_anchor = None;
+                    }
+                    Mode::VisualBlock => {
+                        // A block keeps both corners; only its kind changes.
+                        self.mode = Mode::Visual;
+                    }
+                    _ => {
+                        buffer.toggle_mark();
+                        self.mode = Mode::Visual;
+                    }
+                }
+                Outcome::Handled
+            }
+            Command::VisualLine => {
+                if self.mode == Mode::VisualLine {
+                    buffer.clear_mark();
+                    self.mode = Mode::Normal;
+                    self.leave_lines();
+                } else if self.mode == Mode::VisualBlock {
+                    let caret = buffer.caret();
+                    self.mode = Mode::VisualLine;
+                    self.cursor = Some(caret);
+                    self.line_anchor = Some(buffer.line_range(caret).0);
+                    self.mark_lines(buffer);
+                } else {
+                    self.mode = Mode::VisualLine;
+                    self.cursor = Some(buffer.caret());
+                    self.line_anchor = Some(buffer.line_range(buffer.caret()).0);
+                    self.mark_lines(buffer);
+                }
+                Outcome::Handled
+            }
+            Command::Delete => {
+                self.take_character(false, buffer);
+                pearl_text::execute(command, buffer, &mut self.ring).unwrap_or(Outcome::Ignored)
+            }
+            Command::Backspace => {
+                self.take_character(true, buffer);
+                pearl_text::execute(command, buffer, &mut self.ring).unwrap_or(Outcome::Ignored)
+            }
+            Command::Yank => self.put(false, named, buffer),
+            Command::PasteBefore => self.put(true, named, buffer),
+            Command::KillLine => self.take_line('d', buffer, named),
+            Command::CopyLine => self.take_line('y', buffer, named),
+            Command::ChangeLine => self.take_line('c', buffer, named),
+            other => {
+                let before = self.ring.clone();
+                let outcome =
+                    pearl_text::execute(other, buffer, &mut self.ring).unwrap_or(Outcome::Ignored);
+                // A motion's kill (`x`, `dw`) is words the unnamed register
+                // keeps, or `p` after `x` would put back the line before it.
+                if self.ring != before {
+                    self.registers.insert(
+                        UNNAMED,
+                        Register::Words {
+                            text: self.ring.clone(),
+                            linewise: false,
+                        },
+                    );
+                }
+                outcome
+            }
+        }
+    }
+}

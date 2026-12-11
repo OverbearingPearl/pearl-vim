@@ -1,0 +1,216 @@
+//! The live query and its two halves: `/` and `?` search, and `:s/old/new`
+//! substitution. The query shape itself is `pearl_text`'s; this module only
+//! drives it and writes matches back into the buffer.
+use crate::*;
+use crate::motion::Motion;
+use crate::text::{class, word_span};
+
+impl Vim {
+    /// `:` then `s` or `%s` then `/`: open a substitution. The search half
+    /// shows its matches as a plain query does; the replacement half waits
+    /// until enter writes it into the chosen stretch.
+    pub(crate) fn begin_substitute(&mut self, all: bool, buffer: &mut Buffer) -> Outcome {
+        self.query = Some(Query::new_replace(
+            if all { ":%s/" } else { ":s/" },
+            false,
+        ));
+        self.query_origin = buffer.caret();
+        self.substitute_all = all;
+        self.in_replacement = false;
+        Outcome::Handled
+    }
+    /// One key in a substitution. The second slash moves the hand from the
+    /// search half to the replacement; enter writes both into the draft.
+    pub(crate) fn substitute_key(&mut self, key: Key, buffer: &mut Buffer) -> Outcome {
+        match key.code {
+            Code::Enter => return self.apply_substitute(buffer),
+            Code::Escape => return self.cancel_query(buffer),
+            Code::Char('/') if !key.ctrl && !key.alt && !self.in_replacement => {
+                self.in_replacement = true;
+                return Outcome::Handled;
+            }
+            Code::Backspace => {
+                let query = self.query.as_mut().expect("a query is live");
+                if self.in_replacement {
+                    query.pop_replacement();
+                } else {
+                    query.pop();
+                }
+            }
+            Code::Char(c) if !key.ctrl && !key.alt => {
+                let query = self.query.as_mut().expect("a query is live");
+                if self.in_replacement {
+                    query.push_replacement(c);
+                } else {
+                    query.push(c);
+                }
+            }
+            _ => return Outcome::Ignored,
+        }
+        if self.in_replacement {
+            Outcome::Handled
+        } else {
+            self.search_query(buffer)
+        }
+    }
+    /// Write the replacement over every match in the caret's line, or over
+    /// the whole draft for `:%s`. Matches are found first and rewritten back
+    /// to front, so one rewrite cannot move a range still to come. An empty
+    /// search writes nothing.
+    pub(crate) fn apply_substitute(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.query.as_ref() else {
+            return Outcome::Ignored;
+        };
+        let needle: Vec<char> = query.text().chars().collect();
+        let replacement = query.replacement().unwrap_or("").to_string();
+        if needle.is_empty() {
+            self.query = None;
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let (start, end) = if self.substitute_all {
+            (0, chars.len())
+        } else {
+            buffer.line_range(buffer.caret())
+        };
+        let spans = find_all(&chars[start..end], &needle);
+        if spans.is_empty() {
+            self.query = None;
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
+        for (from, to) in spans.into_iter().rev() {
+            buffer.cut(start + from, start + to);
+            buffer.set_caret(start + from);
+            buffer.insert(&replacement);
+        }
+        self.query = None;
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+    /// One key while a query is live. Letters grow the query, backspace takes
+    /// one back, enter keeps the match and escape returns to where the hand
+    /// began. Every change re-runs the search from the origin, so a shorter
+    /// query finds the same first match a longer one did rather than drifting
+    /// forward from wherever the caret had landed.
+    pub(crate) fn query_key(&mut self, key: Key, buffer: &mut Buffer) -> Outcome {
+        if self.query.as_ref().is_some_and(|q| q.replacement().is_some()) {
+            return self.substitute_key(key, buffer);
+        }
+        match key.code {
+            Code::Enter => return self.confirm_query(buffer),
+            Code::Escape => return self.cancel_query(buffer),
+            Code::Backspace => {
+                self.query.as_mut().expect("a query is live").pop();
+            }
+            Code::Char(c) if !key.ctrl && !key.alt => {
+                self.query.as_mut().expect("a query is live").push(c);
+            }
+            _ => return Outcome::Ignored,
+        }
+        self.search_query(buffer)
+    }
+    /// Move the caret to the match and mark its range so the host can draw a
+    /// highlight. A query with nothing typed leaves the caret where it was:
+    /// an empty needle matches nothing.
+    pub(crate) fn search_query(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.query.as_ref() else {
+            return Outcome::Ignored;
+        };
+        if query.is_empty() {
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let needle: Vec<char> = query.text().chars().collect();
+        let Some((from, to)) = find(&chars, &needle, self.query_origin, query.backward()) else {
+            buffer.clear_mark();
+            return Outcome::Handled;
+        };
+        buffer.set_caret(from);
+        buffer.set_mark(to);
+        Outcome::Handled
+    }
+    pub(crate) fn confirm_query(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.query.take() else {
+            return Outcome::Ignored;
+        };
+        self.last_query = Some(query);
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+    pub(crate) fn cancel_query(&mut self, buffer: &mut Buffer) -> Outcome {
+        self.query = None;
+        buffer.set_caret(self.query_origin);
+        Outcome::Handled
+    }
+    /// `n` and `N`: repeat the last confirmed query, in the same direction or
+    /// the other. The caret is the new origin, so each press walks to the next
+    /// match without a query of its own.
+    pub(crate) fn repeat_query(&mut self, same: bool, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.last_query.as_ref() else {
+            return Outcome::Ignored;
+        };
+        let backward = if same { query.backward() } else { !query.backward() };
+        let text = query.text().to_string();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let needle: Vec<char> = text.chars().collect();
+        let caret = buffer.caret();
+        let from = if backward { caret } else { caret + 1 };
+        let Some((start, to)) = find(&chars, &needle, from, backward) else {
+            return Outcome::Ignored;
+        };
+        buffer.set_caret(start);
+        buffer.set_mark(to);
+        // The match is briefly marked, then lifted: `n` is a motion, not a
+        // selection the hand asked for.
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+    /// `*` and `#`: search for the word under the caret, forward or back.
+    /// The word becomes the last query, so `n` and `N` carry on from here.
+    /// A count asks for that many matches. On a blank the next word is the
+    /// one meant, the same word `w` would step onto.
+    pub(crate) fn search_word(&mut self, backward: bool, buffer: &mut Buffer) -> Outcome {
+        let times = self.take_count();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret();
+        let at = if chars.get(caret).is_some_and(|c| class(*c) != 0) {
+            caret
+        } else {
+            Motion::Word.at(&chars, caret)
+        };
+        if at >= chars.len() {
+            return Outcome::Ignored;
+        }
+        let Some((from, to)) = word_span(&chars, at, true) else {
+            return Outcome::Ignored;
+        };
+        if from == to {
+            return Outcome::Ignored;
+        }
+        let word: String = chars[from..to].iter().collect();
+        let mut query = Query::new(if backward { "?" } else { "/" }, backward);
+        for c in word.chars() {
+            query.push(c);
+        }
+        self.last_query = Some(query);
+        let needle: Vec<char> = word.chars().collect();
+        let mut start = if backward { caret } else { caret + 1 };
+        let mut found = None;
+        for _ in 0..times {
+            let Some((at, _)) = find(&chars, &needle, start, backward) else {
+                break;
+            };
+            found = Some(at);
+            start = if backward { at } else { at + 1 };
+        }
+        let Some(at) = found else {
+            return Outcome::Ignored;
+        };
+        buffer.set_caret(at);
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+}

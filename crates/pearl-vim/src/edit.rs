@@ -1,0 +1,633 @@
+//! The verbs that change words: operators, motions-as-targets, text objects,
+//! blocks, case and indent. Every one of them answers one outcome and leaves
+//! the caret where a hand would expect it.
+use crate::*;
+use crate::motion::Motion;
+use crate::text::*;
+
+impl Vim {
+    /// `f`, `F`, `t` and `T`: look for a character on this line only. A mark
+    /// that was planted is kept, because a find does not end a selection.
+    pub(crate) fn find(&mut self, target: char, backwards: bool, till: bool, buffer: &mut Buffer) -> Outcome {
+        let caret = buffer.caret();
+        let (start, end) = buffer.line_range(caret);
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let end = if end > start && chars.get(end - 1) == Some(&'\n') {
+            end - 1
+        } else {
+            end
+        };
+        let found = if backwards {
+            (start..caret).rev().find(|&at| chars[at] == target)
+        } else {
+            (caret + 1..end).find(|&at| chars[at] == target)
+        };
+        let Some(at) = found else {
+            return Outcome::Ignored;
+        };
+        let to = if till {
+            if backwards {
+                (at + 1).min(end)
+            } else {
+                at.saturating_sub(1)
+            }
+        } else {
+            at
+        };
+        let mark = buffer.mark();
+        buffer.set_caret(to);
+        if let Some(mark) = mark {
+            buffer.set_mark(mark);
+        }
+        Outcome::Handled
+    }
+    /// `;` repeats the last find; `,` goes the other way, same nearness.
+    pub(crate) fn repeat_find(&mut self, same: bool, buffer: &mut Buffer) -> Outcome {
+        let Some((target, backwards, till)) = self.last_find else {
+            return Outcome::Ignored;
+        };
+        let backwards = if same { backwards } else { !backwards };
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.find(target, backwards, till, buffer);
+            if matches!(outcome, Outcome::Ignored) {
+                break;
+            }
+        }
+        outcome
+    }
+    /// `r{char}`: write the character under the caret, and as many after it as
+    /// the count says, without leaving normal mode.
+    pub(crate) fn replace(&mut self, c: char, buffer: &mut Buffer) -> Outcome {
+        let times = self.take_count();
+        let at = buffer.caret();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let mut end = at;
+        while end < chars.len() && end - at < times && chars[end] != '\n' {
+            end += 1;
+        }
+        if end == at {
+            return Outcome::Ignored;
+        }
+        buffer.cut(at, end);
+        buffer.set_caret(at);
+        buffer.insert(&c.to_string().repeat(end - at));
+        buffer.set_caret(at);
+        Outcome::Handled
+    }
+    /// `s`: take the characters under the caret and start writing in their
+    /// place, which is `x` and `i` in one key.
+    pub(crate) fn substitute(&mut self, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+        let times = self.take_count();
+        let at = buffer.caret();
+        let end = (at + times).min(buffer.len_chars());
+        let text = buffer.cut(at, end);
+        buffer.set_caret(at);
+        if !text.is_empty() {
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text,
+                    linewise: false,
+                },
+            );
+        }
+        self.mode = Mode::Insert;
+        Outcome::Handled
+    }
+    /// `>>` and `<<`: add or take one indent unit from whole lines. In normal
+    /// mode a count names that many lines from the caret; a marked range
+    /// hands over every line it touches instead. Four spaces are one unit,
+    /// and a tab counts as one too when it is taken back.
+    pub(crate) fn shift_lines(&mut self, direction: char, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        if chars.is_empty() {
+            return Outcome::Ignored;
+        }
+        let mut starts = if self.mode == Mode::VisualLine {
+            let Some((from, to)) = self.marked_lines(buffer) else {
+                return Outcome::Ignored;
+            };
+            self.line_starts(&chars, from, to)
+        } else if self.mode == Mode::Visual {
+            let caret = self.cursor.unwrap_or_else(|| buffer.caret());
+            let anchor = buffer.mark().unwrap_or(caret);
+            let (from, to) = (anchor.min(caret), anchor.max(caret));
+            self.line_starts(&chars, line_start(&chars, from), line_end(&chars, to))
+        } else {
+            let count = self.take_count();
+            let mut at = line_start(&chars, buffer.caret());
+            let mut found = Vec::new();
+            for _ in 0..count {
+                found.push(at);
+                let end = line_end(&chars, at);
+                if end >= chars.len() {
+                    break;
+                }
+                at = end + 1;
+            }
+            found
+        };
+        if starts.is_empty() {
+            return Outcome::Ignored;
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let first = starts[0];
+        for &at in starts.iter().rev() {
+            if direction == '>' {
+                buffer.set_caret(at);
+                buffer.insert(SHIFT);
+                continue;
+            }
+            let mut end = at;
+            let limit = (at + SHIFT.len()).min(chars.len());
+            while end < limit && chars[end] == ' ' {
+                end += 1;
+            }
+            if end == at && chars.get(at) == Some(&'\t') {
+                end += 1;
+            }
+            if end > at {
+                buffer.cut(at, end);
+            }
+        }
+        let text = buffer.text().chars().collect::<Vec<_>>();
+        let mut at = line_start(&text, first);
+        while at < text.len() && matches!(text[at], ' ' | '\t') {
+            at += 1;
+        }
+        buffer.set_caret(at);
+        if self.mode != Mode::Normal {
+            self.mode = Mode::Normal;
+            buffer.clear_mark();
+            self.leave_lines();
+        }
+        Outcome::Handled
+    }
+    /// Every line that begins inside `from..to`.
+    pub(crate) fn line_starts(&self, chars: &[char], from: usize, to: usize) -> Vec<usize> {
+        let mut starts = vec![line_start(chars, from)];
+        let mut at = line_end(chars, from);
+        while at < to {
+            let next = (at + 1).min(chars.len());
+            if next >= to || next > chars.len() {
+                break;
+            }
+            starts.push(next);
+            at = line_end(chars, next);
+        }
+        starts
+    }
+    /// `J`: the next line joins this one, its indent gone and one space in its
+    /// place, unless this line already ends in a space.
+    pub(crate) fn join(&mut self, buffer: &mut Buffer) -> Outcome {
+        let (_, to) = buffer.line_range(buffer.caret());
+        let chars: Vec<char> = buffer.text().chars().collect();
+        if to == 0 || to > chars.len() || chars.get(to - 1) != Some(&'\n') {
+            return Outcome::Ignored;
+        }
+        let mut end = to;
+        while end < chars.len() && (chars[end] == ' ' || chars[end] == '\t') {
+            end += 1;
+        }
+        let from = to - 1;
+        let space = if from > 0 && chars[from - 1] == ' ' || end >= chars.len() {
+            ""
+        } else {
+            " "
+        };
+        buffer.cut(from, end);
+        buffer.set_caret(from);
+        buffer.insert(space);
+        buffer.set_caret(from + space.chars().count());
+        Outcome::Handled
+    }
+    /// `~`: the character's case turns over and the caret moves past it.
+    pub(crate) fn toggle_case(&mut self, buffer: &mut Buffer) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let at = buffer.caret();
+            let Some(c) = chars.get(at).copied() else {
+                break;
+            };
+            if c == '\n' {
+                break;
+            }
+            let turned: String = if c.is_uppercase() {
+                c.to_lowercase().collect()
+            } else {
+                c.to_uppercase().collect()
+            };
+            buffer.cut(at, at + 1);
+            buffer.set_caret(at);
+            buffer.insert(&turned);
+            buffer.set_caret(at + 1);
+            outcome = Outcome::Handled;
+        }
+        outcome
+    }
+    /// `D` and `C`: the words after the caret go, into the register, and `C`
+    /// leaves the mode writing where they were.
+    pub(crate) fn take_to_line_end(
+        &mut self,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        then: bool,
+    ) -> Outcome {
+        let text = buffer.kill_to_end();
+        if !text.is_empty() {
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text,
+                    linewise: false,
+                },
+            );
+        }
+        if then {
+            self.mode = Mode::Insert;
+        }
+        Outcome::Handled
+    }
+    /// `dw`, `cw`, `yw`, `d$` and the rest: one operator, one motion, and a
+    /// count that asks for the motion again.
+    pub(crate) fn take_motion(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        motion: Motion,
+    ) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let caret = buffer.caret();
+            let to = motion.at(&chars, caret);
+            let span = (caret.min(to), caret.max(to));
+            if span.0 == span.1 {
+                break;
+            }
+            outcome = self.take_span(verb, buffer, named, &chars, span);
+            if verb == 'c' {
+                break;
+            }
+        }
+        outcome
+    }
+    /// The words a verb takes, between two boundaries already known. A
+    /// motion hands us the caret and its end; a text object hands us the
+    /// whole span, neither end depending on which way the caret faced.
+    pub(crate) fn take_span(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        chars: &[char],
+        (from, to): (usize, usize),
+    ) -> Outcome {
+        if from == to {
+            return Outcome::Ignored;
+        }
+        if matches!(verb, 'U' | 'u' | '~') {
+            return turn_case_span(buffer, chars, from, to, verb);
+        }
+        let text = match verb {
+            'y' => chars[from..to].iter().collect::<String>(),
+            _ => buffer.cut(from, to),
+        };
+        if verb == 'y' {
+            buffer.clear_mark();
+        }
+        buffer.set_caret(from);
+        self.registers.insert(
+            named.unwrap_or(UNNAMED),
+            Register::Words {
+                text,
+                linewise: false,
+            },
+        );
+        if verb == 'c' {
+            self.mode = Mode::Insert;
+        }
+        Outcome::Handled
+    }
+    /// `%`: hop to the other half of the pair the caret is sitting on. A
+    /// symbol with no match is left alone. A count is spent rather than
+    /// obeyed: vim's count here means a file percentage, which is not a
+    /// thing a draft has.
+    pub(crate) fn jump_pair(&mut self, buffer: &mut Buffer) -> Outcome {
+        let _ = self.take_count();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let Some(target) = pair_partner(&chars, buffer.caret()) else {
+            return Outcome::Ignored;
+        };
+        buffer.set_caret(target);
+        Outcome::Handled
+    }
+    /// `i` and `a` after a verb: `iw`/`aw` take the word under the caret
+    /// with or without a blank around it; `ip`/`ap` take the paragraph of
+    /// non-blank lines, with or without the blank that follows it; a paired
+    /// object (`"`, `'`, `(`, `[`, `{`) takes what is inside the pair or the
+    /// pair as well. A count repeats the object, so `d2aw` takes two words
+    /// and their blanks.
+    pub(crate) fn take_object(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        inner: bool,
+        object: char,
+    ) -> Outcome {
+        let pair = PAIRS.iter().find(|(open, _)| *open == object);
+        if object != 'w' && object != 'p' && pair.is_none() {
+            return Outcome::Ignored;
+        }
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let caret = buffer.caret();
+            let span = if object == 'w' {
+                word_span(&chars, caret, inner)
+            } else if object == 'p' {
+                paragraph_span(&chars, caret, inner)
+            } else {
+                let (open, close) = pair.expect("a paired object");
+                paired_span(&chars, caret, *open, *close, inner)
+            };
+            let Some(span) = span else {
+                break;
+            };
+            outcome = self.take_span(verb, buffer, named, &chars, span);
+            if matches!(outcome, Outcome::Ignored) || verb == 'c' {
+                break;
+            }
+        }
+        outcome
+    }
+    /// `dd`, `cc`, `yy`: the marked words when one is marked, the line the
+    /// caret is on otherwise. One operator, one target, in that order.
+    pub(crate) fn take_line(&mut self, verb: char, buffer: &mut Buffer, named: Option<char>) -> Outcome {
+        // A count before a line verb takes that many lines, which is what
+        // `3dd` means; a marked run is one action and ignores it.
+        let times = if self.mode == Mode::Normal {
+            self.take_count()
+        } else {
+            let _ = self.take_count();
+            1
+        };
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.take_line_once(verb, buffer, named);
+            if matches!(outcome, Outcome::Ignored) || self.mode != Mode::Normal {
+                break;
+            }
+        }
+        outcome
+    }
+    pub(crate) fn take_line_once(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
+        let range = if self.mode == Mode::VisualLine {
+            self.marked_lines(buffer)
+        } else if self.mode == Mode::Visual {
+            // Vim selects the letter under the caret as soon as a mark is
+            // made, so a mark that has not moved yet is one letter, not none.
+            let caret = self.cursor.unwrap_or_else(|| buffer.caret());
+            let anchor = buffer.mark().unwrap_or(caret);
+            let (from, to) = (anchor.min(caret), anchor.max(caret));
+            let to = if from == to {
+                (from + 1).min(buffer.len_chars())
+            } else {
+                to
+            };
+            Some((from, to))
+        } else {
+            buffer.selection()
+        }
+        .unwrap_or_else(|| {
+            let (from, to) = buffer.line_range(buffer.caret());
+            let to = if to > from {
+                to
+            } else {
+                (from + 1).min(buffer.len_chars())
+            };
+            (from, to)
+        });
+        let (from, to) = range;
+        if from == to {
+            return Outcome::Ignored;
+        }
+        // A whole line is what a verb takes when nothing was marked, and
+        // what a line mark takes when one was; only a character mark hands
+        // over words.
+        let linewise = self.mode != Mode::Visual;
+        if matches!(verb, 'U' | 'u' | '~') {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let outcome = turn_case_span(buffer, &chars, from, to, verb);
+            self.mode = Mode::Normal;
+            self.leave_lines();
+            return outcome;
+        }
+        let mut text = match verb {
+            'y' => buffer
+                .text()
+                .chars()
+                .skip(from)
+                .take(to - from)
+                .collect::<String>(),
+            'd' | 'c' => buffer.cut(from, to),
+            _ => return Outcome::Ignored,
+        };
+        if verb == 'y' {
+            buffer.clear_mark();
+        }
+        self.mode = if verb == 'c' {
+            Mode::Insert
+        } else {
+            Mode::Normal
+        };
+        self.leave_lines();
+        if linewise && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        self.registers.insert(
+            named.unwrap_or(UNNAMED),
+            Register::Words { text, linewise },
+        );
+        Outcome::Handled
+    }
+    /// `x` and `X` put what they erase where `p` can find it: vim's `x` fills
+    /// the unnamed register, and a `Delete` handed to the buffer would not.
+    pub(crate) fn take_character(&mut self, back: bool, buffer: &mut Buffer) {
+        let caret = buffer.caret();
+        let (from, to) = if back {
+            (caret.saturating_sub(1), caret)
+        } else {
+            (caret, (caret + 1).min(buffer.len_chars()))
+        };
+        let text: String = buffer
+            .text()
+            .chars()
+            .skip(from)
+            .take(to - from)
+            .collect();
+        if !text.is_empty() {
+            self.registers.insert(
+                UNNAMED,
+                Register::Words {
+                    text,
+                    linewise: false,
+                },
+            );
+        }
+    }
+    /// `p` and `P`: the unnamed register's words, after the caret and before
+    /// it. A linewise register opens a line, which on the last line of the
+    /// buffer means a break of its own.
+    pub(crate) fn put(&mut self, before: bool, named: Option<char>, buffer: &mut Buffer) -> Outcome {
+        let name = named.unwrap_or(UNNAMED);
+        let (text, linewise) = match self.registers.get(&name).cloned() {
+            // Vim plays a macro's register when it is pasted, and so does
+            // this: `"ap` and `@a` are the same thing to a hand.
+            Some(Register::Keys(_)) => return self.play(name, buffer),
+            Some(Register::Words { text, linewise }) => (text, linewise),
+            None => return Outcome::Ignored,
+        };
+        if text.is_empty() {
+            return Outcome::Ignored;
+        }
+        if linewise {
+            let (from, to) = buffer.line_range(buffer.caret());
+            if before {
+                buffer.set_caret(from);
+                buffer.insert(&text);
+            } else {
+                buffer.set_caret(to);
+                if to == buffer.len_chars() && !buffer.text().ends_with('\n') {
+                    buffer.insert(&format!("\n{text}"));
+                } else {
+                    buffer.insert(&text);
+                }
+            }
+        } else {
+            buffer.insert(&text);
+        }
+        self.leave_lines();
+        Outcome::Handled
+    }
+    /// `d`, `c`, `y` and the case verbs over a rectangle. Columns are taken
+    /// from the smallest to the largest one the block covers; lines shorter
+    /// than the block simply have nothing to take. The register holds the
+    /// rows in draft order, separated by breaks, as a block does.
+    pub(crate) fn take_block(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let Some((first_line, last_line, first_col, last_col)) = block_geometry(buffer) else {
+            return Outcome::Ignored;
+        };
+        let mut rows: Vec<String> = Vec::new();
+        let mut caret = None;
+        if matches!(verb, 'U' | 'u' | '~') {
+            for line in (first_line..=last_line).rev() {
+                // A case change may change a character's width, so the span
+                // for each line is measured again from what is there now.
+                let chars: Vec<char> = buffer.text().chars().collect();
+                let Some((start, end)) = line_bounds(&chars, line) else {
+                    continue;
+                };
+                let from = (start + first_col).min(end);
+                let to = (start + last_col + 1).min(end);
+                if from >= to {
+                    continue;
+                }
+                caret = Some(from);
+                turn_case_span(buffer, &chars, from, to, verb);
+            }
+        } else {
+            for line in (first_line..=last_line).rev() {
+                let Some((start, end)) = line_bounds(&chars, line) else {
+                    continue;
+                };
+                let from = (start + first_col).min(end);
+                let to = (start + last_col + 1).min(end);
+                if from >= to {
+                    continue;
+                }
+                caret = Some(from);
+                let piece = if verb == 'y' {
+                    chars[from..to].iter().collect::<String>()
+                } else {
+                    buffer.cut(from, to)
+                };
+                rows.push(piece);
+            }
+        }
+        rows.reverse();
+        if !matches!(verb, 'U' | 'u' | '~') {
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text: rows.join("\n"),
+                    linewise: false,
+                },
+            );
+        }
+        self.mode = if verb == 'c' {
+            Mode::Insert
+        } else {
+            Mode::Normal
+        };
+        if let Some(at) = caret {
+            buffer.set_caret(at);
+        }
+        Outcome::Handled
+    }
+    /// `I` or `A` over a block: collect the words to write, then put the same
+    /// string before or after the block on every line when escape arrives.
+    pub(crate) fn begin_block_insert(&mut self, which: char, buffer: &mut Buffer) -> Outcome {
+        let Some((_, _, first, last)) = block_geometry(buffer) else {
+            return Outcome::Ignored;
+        };
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let (first_line, last_line, _, _) = block_geometry(buffer).expect("a block was measured");
+        let mut positions = Vec::new();
+        for line in (first_line..=last_line).rev() {
+            let Some((start, end)) = line_bounds(&chars, line) else {
+                continue;
+            };
+            let column = if which == 'I' { first } else { last + 1 };
+            positions.push((start + column).min(end));
+        }
+        if positions.is_empty() {
+            return Outcome::Ignored;
+        }
+        buffer.clear_mark();
+        self.mode = Mode::Insert;
+        self.pending = Some(Pending::BlockInsert { positions });
+        Outcome::Handled
+    }
+    /// `o` in a block: the anchor and the active corner trade places, so a
+    /// motion runs from the other end of the rectangle.
+    pub(crate) fn swap_block_corner(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(anchor) = buffer.mark() else {
+            return Outcome::Ignored;
+        };
+        let caret = buffer.caret();
+        buffer.set_caret(anchor);
+        buffer.set_mark(caret);
+        Outcome::Handled
+    }
+}

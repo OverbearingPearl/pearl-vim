@@ -1,10 +1,10 @@
 //! vim --- Normal, Insert and Visual, and the verbs a paragraph is written
 //! with, as a state machine.
 //!
-//! Not the whole of Vim: no text objects, no `.`, no counts. What is here is
+//! Not the whole of Vim: no text objects, no `.`. What is here is
 //! the shape -- a mode decides what a key means, an operator takes a target,
-//! `u` takes back the last line -- because that shape is what a person's
-//! hands remember.
+//! a count repeats it, `u` takes back the last line -- because that shape is
+//! what a person's hands remember.
 //!
 //! `q{register}` records the keys that follow into a register and
 //! `@{register}` plays them back; `@@` plays the one played last. A replay
@@ -98,6 +98,12 @@ enum Pending {
     /// `g`, `d`, `c` or `y`, waiting for the key that completes it. `named`
     /// is the register a leading `"a` chose, kept for the second key.
     Prefix { key: char, named: Option<char> },
+    /// `f`, `F`, `t` or `T`, waiting for the character to look for.
+    Find { backwards: bool, till: bool },
+    /// `m`, waiting for the name of the mark to plant.
+    Mark,
+    /// `` ` `` or `'`, waiting for the mark to jump to.
+    Jump { line: bool },
     /// `"`, waiting for the name of the register.
     Name,
     /// `"a`, waiting for the verb to run against that register.
@@ -130,6 +136,9 @@ pub struct Vim {
     depth: usize,
     /// The number typed before a command, which repeats it. `0` is nothing.
     count: usize,
+    /// Where `m{a-z}` left the caret, and the last find for `;` and `,`.
+    marks: BTreeMap<char, usize>,
+    last_find: Option<(char, bool, bool)>,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
     /// which no verb of this editor's wrote. It is mirrored into the unnamed
     /// register whenever it changes.
@@ -156,6 +165,8 @@ impl Vim {
             last_played: None,
             depth: 0,
             count: 0,
+            marks: BTreeMap::new(),
+            last_find: None,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -177,6 +188,8 @@ impl Vim {
             last_played: None,
             depth: 0,
             count: 0,
+            marks: BTreeMap::new(),
+            last_find: None,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -261,10 +274,88 @@ impl Vim {
         std::mem::take(&mut self.count).max(1)
     }
 
+    /// `f`, `F`, `t` and `T`: look for a character on this line only. A mark
+    /// that was planted is kept, because a find does not end a selection.
+    fn find(&mut self, target: char, backwards: bool, till: bool, buffer: &mut Buffer) -> Outcome {
+        let caret = buffer.caret();
+        let (start, end) = buffer.line_range(caret);
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let end = if end > start && chars.get(end - 1) == Some(&'\n') {
+            end - 1
+        } else {
+            end
+        };
+        let found = if backwards {
+            (start..caret).rev().find(|&at| chars[at] == target)
+        } else {
+            (caret + 1..end).find(|&at| chars[at] == target)
+        };
+        let Some(at) = found else {
+            return Outcome::Ignored;
+        };
+        let to = if till {
+            if backwards {
+                (at + 1).min(end)
+            } else {
+                at.saturating_sub(1)
+            }
+        } else {
+            at
+        };
+        let mark = buffer.mark();
+        buffer.set_caret(to);
+        if let Some(mark) = mark {
+            buffer.set_mark(mark);
+        }
+        Outcome::Handled
+    }
+
+    /// `;` repeats the last find; `,` goes the other way, same nearness.
+    fn repeat_find(&mut self, same: bool, buffer: &mut Buffer) -> Outcome {
+        let Some((target, backwards, till)) = self.last_find else {
+            return Outcome::Ignored;
+        };
+        let backwards = if same { backwards } else { !backwards };
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            outcome = self.find(target, backwards, till, buffer);
+            if matches!(outcome, Outcome::Ignored) {
+                break;
+            }
+        }
+        outcome
+    }
+
     /// The key that completes what `"` or a two-key verb started.
     fn resume(&mut self, pending: Pending, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         match pending {
             Pending::Prefix { key: prefix, named } => self.finish(prefix, named, key, buffer),
+            Pending::Find { backwards, till } => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => {
+                    self.last_find = Some((c, backwards, till));
+                    self.find(c, backwards, till, buffer)
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::Mark => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => {
+                    self.marks.insert(name, buffer.caret());
+                    Outcome::Handled
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::Jump { line } => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => match self.marks.get(&name).copied() {
+                    Some(at) => {
+                        let at = if line { buffer.line_range(at).0 } else { at };
+                        buffer.set_caret(at);
+                        Outcome::Handled
+                    }
+                    None => Outcome::Ignored,
+                },
+                _ => Outcome::Ignored,
+            },
             Pending::Name => match key.code {
                 Code::Char(name) if !key.ctrl && !key.alt => {
                     self.pending = Some(Pending::Named(name));
@@ -375,6 +466,25 @@ impl Vim {
                 self.pending = Some(Pending::Play);
                 return Outcome::Handled;
             }
+            if let Code::Char(c @ ('f' | 'F' | 't' | 'T')) = key.code {
+                self.pending = Some(Pending::Find {
+                    backwards: matches!(c, 'F' | 'T'),
+                    till: matches!(c, 't' | 'T'),
+                });
+                return Outcome::Handled;
+            }
+            if let Code::Char('m') = key.code {
+                self.pending = Some(Pending::Mark);
+                return Outcome::Handled;
+            }
+            if let Code::Char('`') = key.code {
+                self.pending = Some(Pending::Jump { line: false });
+                return Outcome::Handled;
+            }
+            if let Code::Char('\'') = key.code {
+                self.pending = Some(Pending::Jump { line: true });
+                return Outcome::Handled;
+            }
             if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y')) = key.code {
                 if prefix != 'g' && self.mode != Mode::Normal {
                     return self.take_line(prefix, buffer, named);
@@ -452,7 +562,11 @@ impl Vim {
             }
             (verb @ ('d' | 'c' | 'y'), Code::Char(c)) => {
                 let motion = match c {
-                    'w' => Some(Motion::Word),
+                    'w' => Some(if verb == 'c' {
+                        Motion::ChangeWord
+                    } else {
+                        Motion::Word
+                    }),
                     'b' => Some(Motion::WordBack),
                     'e' => Some(Motion::WordEnd),
                     '$' => Some(Motion::LineEnd),
@@ -502,6 +616,9 @@ impl Vim {
                 buffer.set_mark(mark);
             }
             return Some(Outcome::Handled);
+        }
+        if matches!(c, ';' | ',') {
+            return Some(self.repeat_find(c == ';', buffer));
         }
         Some(match c {
             'J' => self.join(buffer),
@@ -1016,6 +1133,10 @@ impl Vim {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Motion {
     Word,
+    /// `cw`: the word under the caret, without the blanks after it. Vim makes
+    /// `cw` a `ce` when the caret is on a word; `dw` is the one that takes
+    /// the blanks as well.
+    ChangeWord,
     WordBack,
     WordEnd,
     LineStart,
@@ -1037,6 +1158,17 @@ impl Motion {
                     }
                 }
                 while at < len && class(chars[at]) == 0 {
+                    at += 1;
+                }
+                at
+            }
+            Motion::ChangeWord => {
+                let mut at = from.min(len);
+                if at < len && class(chars[at]) == 0 {
+                    // On a blank, vim's `cw` takes the blanks as `dw` does.
+                    return Motion::Word.at(chars, from);
+                }
+                while at < len && class(chars[at]) != 0 {
                     at += 1;
                 }
                 at
@@ -1194,6 +1326,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "w|b|e|0|$|^",
             "the next and last word, a word back, the line's start, end and first letter",
         ),
+        ("f|F|t|T", "find a character on this line, on it or just before it"),
+        (";|,", "repeat the last find, or go the other way"),
+        ("m{a-z}", "plant a mark the caret can come back to"),
+        ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
         ("J", "join the next line onto this one"),
         ("r{char}", "replace the character under the caret"),
         ("~", "turn the character's case over"),

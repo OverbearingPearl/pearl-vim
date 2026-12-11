@@ -518,3 +518,143 @@ fn given_one_letter_marked_when_y_arrives_then_that_letter_is_copied() {
     );
     assert_eq!(vim.mode(), Mode::Normal);
 }
+
+#[rstest]
+fn given_a_word_when_cw_arrives_then_only_the_word_goes_and_insert_begins() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('c'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(
+        buffer.text(),
+        "one  three",
+        "cw left the blank that dw would have taken"
+    );
+    assert_eq!(vim.mode(), Mode::Insert);
+    press(&mut vim, &mut buffer, Key::ch('X'));
+    assert_eq!(buffer.text(), "one X three");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_line_when_f_arrives_then_the_caret_lands_on_the_next_match() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('f'));
+    press(&mut vim, &mut buffer, Key::ch('o'));
+    assert_eq!(buffer.caret(), 6, "f skipped the o under the caret");
+}
+
+#[rstest]
+fn given_a_line_when_t_arrives_then_the_caret_lands_before_the_match() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('t'));
+    press(&mut vim, &mut buffer, Key::ch('o'));
+    assert_eq!(buffer.caret(), 5, "t stopped short of the next o");
+}
+
+#[rstest]
+fn given_a_line_when_capital_f_arrives_then_the_caret_lands_on_the_previous_match() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(8);
+    press(&mut vim, &mut buffer, Key::ch('F'));
+    press(&mut vim, &mut buffer, Key::ch('t'));
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_a_line_when_capital_t_arrives_then_the_caret_lands_after_the_previous_match() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(8);
+    press(&mut vim, &mut buffer, Key::ch('T'));
+    press(&mut vim, &mut buffer, Key::ch('t'));
+    assert_eq!(buffer.caret(), 5, "T stopped after the previous t");
+}
+
+#[rstest]
+fn given_a_recent_find_when_semicolon_arrives_then_it_repeats_in_the_same_direction() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two mono");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('f'));
+    press(&mut vim, &mut buffer, Key::ch('o'));
+    assert_eq!(buffer.caret(), 6);
+    press(&mut vim, &mut buffer, Key::ch(';'));
+    assert_eq!(buffer.caret(), 9);
+}
+
+#[rstest]
+fn given_a_recent_backward_find_when_comma_arrives_then_it_repeats_the_other_way() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(6);
+    press(&mut vim, &mut buffer, Key::ch('F'));
+    press(&mut vim, &mut buffer, Key::ch('o'));
+    assert_eq!(buffer.caret(), 0);
+    press(&mut vim, &mut buffer, Key::ch(','));
+    assert_eq!(buffer.caret(), 6, "comma repeated F in the same direction");
+}
+
+#[rstest]
+fn given_a_find_with_no_match_on_the_line_when_it_repeats_then_the_caret_stays() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('f'));
+    press(&mut vim, &mut buffer, Key::ch('n'));
+    assert_eq!(buffer.caret(), 1);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('f')),
+        Outcome::Handled,
+        "the second f still waits for a target"
+    );
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('n')),
+        Outcome::Ignored,
+        "a find never crossed the line break"
+    );
+    assert_eq!(buffer.caret(), 1);
+}
+
+#[rstest]
+fn given_a_mark_set_with_m_when_the_mark_is_called_then_the_caret_returns() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('m'));
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    buffer.set_caret(9);
+    press(&mut vim, &mut buffer, Key::ch('`'));
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    assert_eq!(buffer.caret(), 4, "the mark did not remember the caret");
+}
+
+#[rstest]
+fn given_a_mark_set_with_m_when_the_line_mark_is_called_then_the_caret_returns_to_its_start() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(8);
+    press(&mut vim, &mut buffer, Key::ch('m'));
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    buffer.set_caret(10);
+    press(&mut vim, &mut buffer, Key::ch('\''));
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    assert_eq!(buffer.caret(), 8, "the line mark went to the line's start");
+}

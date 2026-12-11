@@ -3,8 +3,8 @@
 Normal, Insert and Visual, and the verbs a paragraph is written with, as a
 state machine.
 
-Not the whole of Vim: no text objects, no `.`, no counts. What is here is
-the shape -- a mode decides what a key means, an operator takes a target,
+Not the whole of Vim: no text objects, no `.`. What is here is the shape -- a
+mode decides what a key means, an operator takes a target, a count repeats it,
 `u` takes back the last line -- because that shape is what a person's hands
 remember.
 

@@ -1254,3 +1254,94 @@ fn given_a_substitution_being_typed_when_the_query_is_read_then_the_replacement_
     assert_eq!(query.text(), "one");
     assert_eq!(query.replacement(), Some("xxx"));
 }
+
+#[rstest]
+fn given_a_character_selection_when_gv_arrives_then_the_same_words_are_marked_again() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.selection(), Some((0, 4)));
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.selection(), None, "escape dropped the mark");
+    keys(&mut vim, &mut buffer, "gv");
+    assert_eq!(vim.mode(), Mode::Visual, "gv re-enters visual mode");
+    assert_eq!(
+        buffer.selection(),
+        Some((0, 4)),
+        "gv brought back the last character selection"
+    );
+}
+
+#[rstest]
+fn given_a_line_selection_when_gv_arrives_then_the_same_lines_are_marked_again() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('V'));
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    assert_eq!(buffer.selection(), Some((0, 8)));
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "gv");
+    assert_eq!(
+        vim.mode(),
+        Mode::VisualLine,
+        "gv remembers whether the selection was line-wise"
+    );
+    assert_eq!(buffer.selection(), Some((0, 8)));
+}
+
+#[rstest]
+fn given_a_selection_taken_by_an_operator_when_gv_arrives_then_it_is_marked_again() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    assert_eq!(buffer.selection(), None, "y consumed the selection");
+    keys(&mut vim, &mut buffer, "gv");
+    assert_eq!(vim.mode(), Mode::Visual);
+    assert_eq!(buffer.selection(), Some((0, 4)));
+}
+
+#[rstest]
+fn given_no_prior_selection_when_gv_arrives_then_nothing_happens() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(2);
+    assert_eq!(keys_result(&mut vim, &mut buffer, "gv"), Outcome::Ignored);
+    assert_eq!(vim.mode(), Mode::Normal);
+    assert_eq!(buffer.selection(), None);
+    assert_eq!(buffer.caret(), 2, "the caret did not move");
+}
+
+#[rstest]
+fn given_a_selection_drawn_backwards_when_gv_arrives_then_the_anchor_stays_at_the_far_end() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('v'));
+    press(&mut vim, &mut buffer, Key::ch('b'));
+    assert_eq!(buffer.mark(), Some(4), "the anchor stayed where v was pressed");
+    assert_eq!(buffer.caret(), 0, "the caret ran back to the word's start");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "gv");
+    assert_eq!(
+        buffer.mark(),
+        Some(4),
+        "gv kept the far end as the anchor, not the near end"
+    );
+    assert_eq!(buffer.caret(), 0);
+    assert_eq!(buffer.selection(), Some((0, 4)));
+}
+
+/// Like `keys`, but reports the last key's outcome for stories that care.
+fn keys_result(vim: &mut Vim, buffer: &mut Buffer, typed: &str) -> Outcome {
+    let mut outcome = Outcome::Ignored;
+    for c in typed.chars() {
+        outcome = press(vim, buffer, Key::ch(c));
+    }
+    outcome
+}

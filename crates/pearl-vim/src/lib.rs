@@ -58,6 +58,16 @@ pub enum Mode {
     VisualLine,
 }
 
+/// What `gv` brings back: both ends of the last selection and whether the
+/// mark covered whole lines. Characters keep the anchor and the caret apart
+/// so a selection that was drawn backwards stays that way; lines keep the
+/// line anchor and the caret so a following motion runs from the right line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastVisual {
+    Characters { anchor: usize, caret: usize },
+    Lines { anchor: usize, caret: usize },
+}
+
 /// What one register holds.
 ///
 /// Vim's registers hold more than words -- a macro is a register too -- so
@@ -179,6 +189,9 @@ pub struct Vim {
     ring: String,
     cursor: Option<usize>,
     line_anchor: Option<usize>,
+    /// The selection `gv` re-enters, refreshed on every key pressed while a
+    /// selection is live so an escape or an operator cannot take it first.
+    last_visual: Option<LastVisual>,
 }
 
 impl Default for Vim {
@@ -212,6 +225,7 @@ impl Vim {
             ring: String::new(),
             cursor: None,
             line_anchor: None,
+            last_visual: None,
         }
     }
 
@@ -243,6 +257,7 @@ impl Vim {
             ring: String::new(),
             cursor: None,
             line_anchor: None,
+            last_visual: None,
         }
     }
 
@@ -289,6 +304,7 @@ impl Vim {
     /// `.` can play back the last change; keys arriving from a replay answer
     /// through `handle_one` below and never become a change of their own.
     pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        self.remember_visual(buffer);
         if self.repeating || self.depth > 0 || self.query.is_some() {
             return self.handle_one(key, buffer, map);
         }
@@ -919,6 +935,53 @@ impl Vim {
         Outcome::Ignored
     }
 
+    /// Refresh what `gv` will bring back, but only while a selection is live.
+    /// Called at the top of every key so the last snapshot is the one taken
+    /// just before an escape or an operator cleared the mark.
+    fn remember_visual(&mut self, buffer: &Buffer) {
+        match self.mode {
+            Mode::Visual => {
+                if let Some(anchor) = buffer.mark() {
+                    self.last_visual = Some(LastVisual::Characters {
+                        anchor,
+                        caret: buffer.caret(),
+                    });
+                }
+            }
+            Mode::VisualLine => {
+                if let (Some(anchor), Some(caret)) = (self.line_anchor, self.cursor) {
+                    self.last_visual = Some(LastVisual::Lines { anchor, caret });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `gv`: re-enter visual mode over the last selection. Characters put the
+    /// anchor and the caret back where they were; lines restore the line
+    /// anchor and the caret before re-marking, so a motion still runs from
+    /// the line the hand was on.
+    fn reselect(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(last) = self.last_visual else {
+            return Outcome::Ignored;
+        };
+        match last {
+            LastVisual::Characters { anchor, caret } => {
+                self.mode = Mode::Visual;
+                // Setting the caret drops a mark, so the mark comes last.
+                buffer.set_caret(caret);
+                buffer.set_mark(anchor);
+            }
+            LastVisual::Lines { anchor, caret } => {
+                self.mode = Mode::VisualLine;
+                self.cursor = Some(caret);
+                self.line_anchor = Some(anchor);
+                self.mark_lines(buffer);
+            }
+        }
+        Outcome::Handled
+    }
+
     /// The second key of a sequence.
     fn finish(
         &mut self,
@@ -945,6 +1008,7 @@ impl Vim {
                 buffer.first();
                 Outcome::Handled
             }
+            ('g', Code::Char('v')) => self.reselect(buffer),
             (prefix @ ('d' | 'c' | 'y'), Code::Char(c)) if c == prefix => {
                 self.take_line(prefix, buffer, named)
             }

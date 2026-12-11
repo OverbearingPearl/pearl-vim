@@ -37,6 +37,9 @@ editor owns the query, the host owns the screen.
 same search, forward or backward; what they set, `n` and `N` repeat. `>>` and
 `<<` indent or outdent whole lines, taking a count of lines or every line a
 mark touches. Neither needs more of the host than the keys it already sends.
+`v` and `V` mark characters and whole lines; `gv` marks the last selection
+again, keeping both ends and whether it was line-wise, so an escape or an
+operator that consumed the mark does not make the hand select it twice.
 
 `:s/old/new` and `:%s/old/new` write a replacement over every match, on the
 caret's line or in the whole draft. The two halves stay separate in `Query`,

@@ -91,6 +91,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "search forward or back; type, Enter confirms, Esc cancels",
         ),
         ("n|N", "find the query again, going the other way with N"),
+        ("M-p|M-n", "in a search, recall older or newer queries"),
         (
             ":s/old/new|:%s/old/new",
             "replace every match on this line or in the whole draft",

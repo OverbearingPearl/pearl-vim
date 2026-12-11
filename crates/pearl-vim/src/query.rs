@@ -1,19 +1,16 @@
 //! The live query and its two halves: `/` and `?` search, and `:s/old/new`
 //! substitution. The query shape itself is `pearl_text`'s; this module only
 //! drives it and writes matches back into the buffer.
-use crate::*;
 use crate::motion::Motion;
 use crate::text::{class, word_span};
+use crate::*;
 
 impl Vim {
     /// `:` then `s` or `%s` then `/`: open a substitution. The search half
     /// shows its matches as a plain query does; the replacement half waits
     /// until enter writes it into the chosen stretch.
     pub(crate) fn begin_substitute(&mut self, all: bool, buffer: &mut Buffer) -> Outcome {
-        self.query = Some(Query::new_replace(
-            if all { ":%s/" } else { ":s/" },
-            false,
-        ));
+        self.query = Some(Query::new_replace(if all { ":%s/" } else { ":s/" }, false));
         self.query_origin = buffer.caret();
         self.substitute_all = all;
         self.in_replacement = false;
@@ -95,12 +92,18 @@ impl Vim {
     /// query finds the same first match a longer one did rather than drifting
     /// forward from wherever the caret had landed.
     pub(crate) fn query_key(&mut self, key: Key, buffer: &mut Buffer) -> Outcome {
-        if self.query.as_ref().is_some_and(|q| q.replacement().is_some()) {
+        if self
+            .query
+            .as_ref()
+            .is_some_and(|q| q.replacement().is_some())
+        {
             return self.substitute_key(key, buffer);
         }
         match key.code {
             Code::Enter => return self.confirm_query(buffer),
             Code::Escape => return self.cancel_query(buffer),
+            Code::Char('p') if key.alt && !key.ctrl => return self.recall_query(true, buffer),
+            Code::Char('n') if key.alt && !key.ctrl => return self.recall_query(false, buffer),
             Code::Backspace => {
                 self.query.as_mut().expect("a query is live").pop();
             }
@@ -136,12 +139,49 @@ impl Vim {
         let Some(query) = self.query.take() else {
             return Outcome::Ignored;
         };
-        self.last_query = Some(query);
+        self.last_query = Some(query.clone());
+        if !query.text().is_empty() && self.history.last() != Some(&query) {
+            self.history.push(query);
+            if self.history.len() > QUERY_LIMIT {
+                self.history.remove(0);
+            }
+        }
         if buffer.caret() != self.query_origin {
             self.push_jump(self.query_origin);
         }
         buffer.clear_mark();
         Outcome::Handled
+    }
+    /// `M-p` and `M-n` walk the confirmed searches inside a live query. The
+    /// recalled text replaces what was typed; the query's own prompt and
+    /// direction stay, so recalling inside `?` keeps searching backwards.
+    /// Stepping forward past the newest clears the text rather than running
+    /// off the end.
+    pub(crate) fn recall_query(&mut self, older: bool, buffer: &mut Buffer) -> Outcome {
+        if self.history.is_empty() {
+            return Outcome::Ignored;
+        }
+        if older {
+            if self.history_at == 0 {
+                return Outcome::Ignored;
+            }
+            self.history_at -= 1;
+        } else {
+            if self.history_at == self.history.len() {
+                return Outcome::Ignored;
+            }
+            self.history_at += 1;
+        }
+        let query = self.query.as_mut().expect("a query is live");
+        while !query.is_empty() {
+            query.pop();
+        }
+        if self.history_at < self.history.len() {
+            for c in self.history[self.history_at].text().chars() {
+                query.push(c);
+            }
+        }
+        self.search_query(buffer)
     }
     pub(crate) fn cancel_query(&mut self, buffer: &mut Buffer) -> Outcome {
         self.query = None;
@@ -155,7 +195,11 @@ impl Vim {
         let Some(query) = self.last_query.as_ref() else {
             return Outcome::Ignored;
         };
-        let backward = if same { query.backward() } else { !query.backward() };
+        let backward = if same {
+            query.backward()
+        } else {
+            !query.backward()
+        };
         let text = query.text().to_string();
         let chars: Vec<char> = buffer.text().chars().collect();
         let needle: Vec<char> = text.chars().collect();

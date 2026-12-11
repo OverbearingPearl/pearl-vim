@@ -51,6 +51,10 @@ const UNNAMED: char = '"';
 /// `@a`, and so do we, once per turn of the recursion.
 const REPLAY_LIMIT: usize = 32;
 
+/// How many confirmed searches a hand can recall with `M-p`. Older ones
+/// fall off the front.
+const QUERY_LIMIT: usize = 32;
+
 /// What one `>` adds and one `<` takes away.
 const SHIFT: &str = "    ";
 
@@ -244,6 +248,11 @@ pub struct Vim {
     /// The query being typed after `/` or `?`, and the last one `n`/`N` repeat.
     query: Option<Query>,
     last_query: Option<Query>,
+    /// Confirmed searches, oldest first, recalled by `M-p`/`M-n` inside a
+    /// live query. `history_at` is the slot the next `M-p` will step back to:
+    /// it starts at the end, so the first step reaches the newest entry.
+    history: Vec<Query>,
+    history_at: usize,
     /// Where the caret stood when the query began, to come back to on escape.
     query_origin: usize,
     /// A substitution reaches the caret's line, or the whole draft with `%`.

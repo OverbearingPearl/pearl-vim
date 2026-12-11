@@ -1818,3 +1818,67 @@ fn given_a_finished_replace_when_dot_arrives_then_the_same_overwrites_repeat() {
     assert_eq!(press(&mut vim, &mut buffer, Key::ch('.')), Outcome::Handled);
     assert_eq!(buffer.text(), "XYe XYo", "the replace session played back");
 }
+
+#[rstest]
+fn given_a_confirmed_query_when_a_new_search_recalls_it_then_the_text_comes_back() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha beta alpha");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "alpha");
+    press(&mut vim, &mut buffer, Key::new(Code::Enter));
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('p').alt()),
+        Outcome::Handled,
+        "M-p recalled the last query"
+    );
+    assert_eq!(vim.query().expect("a query is live").text(), "alpha");
+}
+
+#[rstest]
+fn given_two_confirmed_queries_when_meta_p_is_pressed_twice_then_both_are_walked() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha beta gamma");
+    buffer.set_caret(0);
+    for needle in ["alpha", "beta"] {
+        press(&mut vim, &mut buffer, Key::ch('/'));
+        keys(&mut vim, &mut buffer, needle);
+        press(&mut vim, &mut buffer, Key::new(Code::Enter));
+    }
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    press(&mut vim, &mut buffer, Key::ch('p').alt());
+    assert_eq!(vim.query().expect("a query is live").text(), "beta");
+    press(&mut vim, &mut buffer, Key::ch('p').alt());
+    assert_eq!(vim.query().expect("a query is live").text(), "alpha");
+}
+
+#[rstest]
+fn given_a_recalled_query_when_meta_n_is_pressed_then_the_newer_one_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha beta gamma");
+    buffer.set_caret(0);
+    for needle in ["alpha", "beta"] {
+        press(&mut vim, &mut buffer, Key::ch('/'));
+        keys(&mut vim, &mut buffer, needle);
+        press(&mut vim, &mut buffer, Key::new(Code::Enter));
+    }
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    press(&mut vim, &mut buffer, Key::ch('p').alt());
+    assert_eq!(vim.query().expect("a query is live").text(), "beta");
+    press(&mut vim, &mut buffer, Key::ch('n').alt());
+    assert_eq!(vim.query().expect("a query is live").text(), "");
+}
+
+#[rstest]
+fn given_no_query_history_when_meta_p_arrives_then_nothing_is_recalled() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("alpha beta");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('p').alt()),
+        Outcome::Ignored,
+        "an empty history recalls nothing"
+    );
+}

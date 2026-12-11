@@ -29,9 +29,12 @@ whoever drives this crate.
 `/` and `?` open a search; letters grow the query and move the caret to each
 match, `Enter` keeps it and `Esc` returns to where the search began. A query
 never writes to the buffer. `n` and `N` repeat the last one in either
-direction. The search itself is `pearl-text`'s `find`, so the query matches in
-characters and not bytes. A host reads `query()` to draw the prompt: the
-editor owns the query, the host owns the screen.
+direction. Inside a live search `M-p` and `M-n` walk the confirmed queries,
+newest first, so a search already made need not be typed again; the recalled
+text keeps the current prompt and direction. The search itself is
+`pearl-text`'s `find`, so the query matches in characters and not bytes. A
+host reads `query()` to draw the prompt: the editor owns the query, the host
+owns the screen.
 
 `gg`, `G`, named marks, searches, `*`, `#` and `%` leave a jump on a history
 the editor keeps: `C-o` walks back, `C-i` walks forward, and `''` returns to

@@ -270,6 +270,7 @@ impl Vim {
             if let Code::Char(c @ ('/' | '?')) = key.code {
                 self.query = Some(Query::new(if c == '/' { "/" } else { "?" }, c == '?'));
                 self.query_origin = buffer.caret();
+                self.history_at = self.history.len();
                 return Outcome::Handled;
             }
             if let Code::Char(c @ ('n' | 'N')) = key.code {

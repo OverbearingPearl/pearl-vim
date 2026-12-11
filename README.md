@@ -3,12 +3,13 @@
 Normal, Insert and Visual, and the verbs a paragraph is written with, as a
 state machine.
 
-Not the whole of Vim: the text objects are `iw`/`aw` and the common pairs
-(`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); paragraphs and
-tags are not here. `%` hops to the other half of a pair. What is here is the
-shape -- a mode decides what a key means, an operator takes a target, a count
-repeats it, `.` does the last change again -- because that shape is what a
-person's hands remember.
+Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the common
+pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); tags are not
+here. `%` hops to the other half of a pair, `*`/`#` search the word under the
+caret, and `>>`/`<<` indent or outdent whole lines by four spaces. What is
+here is the shape -- a mode decides what a key means, an operator takes a
+target, a count repeats it, `.` does the last change again -- because that
+shape is what a person's hands remember.
 
 `q{register}` records keys and `@{register}` plays them; a replay stops where
 a command is meant for the host, because a macro that submits a task is a
@@ -30,6 +31,11 @@ never writes to the buffer. `n` and `N` repeat the last one in either
 direction. The search itself is `pearl-text`'s `find`, so the query matches in
 characters and not bytes. A host reads `query()` to draw the prompt: the
 editor owns the query, the host owns the screen.
+
+`*` and `#` take the word under the caret as the query and hand it to the
+same search, forward or backward; what they set, `n` and `N` repeat. `>>` and
+`<<` indent or outdent whole lines, taking a count of lines or every line a
+mark touches. Neither needs more of the host than the keys it already sends.
 
 Vim's words are not the plain field's words: `w`, `b` and `e` treat a run
 of letters, digits and underscores as one word and a run of any other

@@ -1079,3 +1079,111 @@ fn given_no_pair_under_the_caret_when_percent_arrives_then_nothing_happens() {
     assert_eq!(press(&mut vim, &mut buffer, Key::ch('%')), Outcome::Ignored);
     assert_eq!(buffer.caret(), 2, "a letter is not a pair");
 }
+
+#[rstest]
+fn given_two_paragraphs_when_dip_arrives_then_the_inner_paragraph_goes_but_the_blank_stays() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\n\nthree\nfour");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5); // inside "two"
+    keys(&mut vim, &mut buffer, "dip");
+    assert_eq!(
+        buffer.text(),
+        "\nthree\nfour",
+        "ip takes the lines of the paragraph, not the blank after them"
+    );
+    assert_eq!(register(&vim, '"'), Some("one\ntwo\n"));
+}
+
+#[rstest]
+fn given_a_blank_after_the_paragraph_when_dap_arrives_then_the_blank_goes_too() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\n\nthree\nfour");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(1); // in the first paragraph
+    keys(&mut vim, &mut buffer, "dap");
+    assert_eq!(buffer.text(), "three\nfour", "ap takes the separator as well");
+    assert_eq!(register(&vim, '"'), Some("one\ntwo\n\n"));
+}
+
+#[rstest]
+fn given_the_last_paragraph_when_dap_arrives_then_the_blank_before_it_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\n\nthree\nfour");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(16); // inside "four"
+    keys(&mut vim, &mut buffer, "dap");
+    assert_eq!(
+        buffer.text(),
+        "one\ntwo\n",
+        "with no blank after, ap takes the one before"
+    );
+    assert_eq!(register(&vim, '"'), Some("\nthree\nfour"));
+}
+
+#[rstest]
+fn given_the_caret_on_a_word_when_star_arrives_then_it_finds_the_next_word_and_n_repeats() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(4); // the first "two"
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('*')), Outcome::Handled);
+    assert_eq!(buffer.caret(), 12, "star finds the next occurrence");
+    assert_eq!(vim.last_query().map(|q| q.text()), Some("two"));
+    press(&mut vim, &mut buffer, Key::ch('n'));
+    assert_eq!(buffer.caret(), 4, "n wraps around to the first one");
+}
+
+#[rstest]
+fn given_the_caret_on_a_word_when_hash_arrives_then_it_searches_backward() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(12); // the second "two"
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('#')), Outcome::Handled);
+    assert_eq!(buffer.caret(), 4, "hash finds the occurrence before");
+    assert_eq!(vim.last_query().map(|q| q.backward()), Some(true));
+}
+
+#[rstest]
+fn given_a_line_when_shift_right_arrives_then_it_gains_an_indent() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, ">>");
+    assert_eq!(buffer.text(), "    one\ntwo", ">> indents the whole line");
+}
+
+#[rstest]
+fn given_a_count_before_shift_right_when_it_runs_then_that_many_lines_are_indented() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "2>>");
+    assert_eq!(buffer.text(), "    one\n    two\nthree");
+}
+
+#[rstest]
+fn given_an_indented_line_when_shift_left_arrives_then_one_indent_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("        one\ntwo");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(8);
+    keys(&mut vim, &mut buffer, "<<");
+    assert_eq!(buffer.text(), "    one\ntwo", "<< takes one indent unit");
+}
+
+#[rstest]
+fn given_lines_marked_when_shift_right_arrives_then_every_marked_line_is_indented() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('V'));
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('>'));
+    assert_eq!(buffer.text(), "    one\n    two\nthree");
+    assert_eq!(vim.mode(), Mode::Normal, "a line-wise edit leaves visual mode");
+}

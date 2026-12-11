@@ -1,9 +1,10 @@
 //! vim --- Normal, Insert and Visual, and the verbs a paragraph is written
 //! with, as a state machine.
 //!
-//! Not the whole of Vim: the text objects are `iw`/`aw` and the common
-//! pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); paragraphs
-//! and tags are not here. `%` hops to the other half of a pair. What is here
+//! Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the
+//! common pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`);
+//! tags are not here. `%` hops to the other half of a pair, `*`/`#` search
+//! the word under the caret, and `>>`/`<<` indent whole lines. What is here
 //! is the shape -- a mode decides what a key means, an operator takes a
 //! target, a count repeats it, `.` does the last change again -- because that
 //! shape is what a person's hands remember.
@@ -21,8 +22,8 @@
 //!
 //! The tables are the host's to rewrite (`pearl_vim::insert()` and
 //! `normal()` are defaults). The keys that *begin* a sequence (`g`, `d`, `c`,
-//! `y`) are the editor's: a two-key verb cannot be rebound one half at a
-//! time, and pretending otherwise would leave a table that lies.
+//! `y`, `>`, `<`) are the editor's: a two-key verb cannot be rebound one half
+//! at a time, and pretending otherwise would leave a table that lies.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +36,9 @@ const UNNAMED: char = '"';
 /// stack the human did not ask for; vim reaches this by pressing `@a` inside
 /// `@a`, and so do we, once per turn of the recursion.
 const REPLAY_LIMIT: usize = 32;
+
+/// What one `>` adds and one `<` takes away.
+const SHIFT: &str = "    ";
 
 /// Which set of meanings the keys have.
 ///
@@ -743,9 +747,12 @@ impl Vim {
                 self.pending = Some(Pending::Jump { line: true });
                 return Outcome::Handled;
             }
-            if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y')) = key.code {
-                if prefix != 'g' && self.mode != Mode::Normal {
+            if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y' | '>' | '<')) = key.code {
+                if matches!(prefix, 'd' | 'c' | 'y') && self.mode != Mode::Normal {
                     return self.take_line(prefix, buffer, named);
+                }
+                if matches!(prefix, '>' | '<') && self.mode != Mode::Normal {
+                    return self.shift_lines(prefix, buffer);
                 }
                 self.pending = Some(Pending::Prefix {
                     key: prefix,
@@ -818,6 +825,9 @@ impl Vim {
             (prefix @ ('d' | 'c' | 'y'), Code::Char(c)) if c == prefix => {
                 self.take_line(prefix, buffer, named)
             }
+            (prefix @ ('>' | '<'), Code::Char(c)) if c == prefix => {
+                self.shift_lines(prefix, buffer)
+            }
             (verb @ ('d' | 'c' | 'y'), Code::Char(c @ ('i' | 'a'))) => {
                 self.pending = Some(Pending::Object {
                     verb,
@@ -860,6 +870,9 @@ impl Vim {
         };
         if c == '%' {
             return Some(self.jump_pair(buffer));
+        }
+        if matches!(c, '*' | '#') {
+            return Some(self.search_word(c == '#', buffer));
         }
         let motion = match c {
             'w' => Some(Motion::Word),
@@ -945,6 +958,92 @@ impl Vim {
         }
         self.mode = Mode::Insert;
         Outcome::Handled
+    }
+
+    /// `>>` and `<<`: add or take one indent unit from whole lines. In normal
+    /// mode a count names that many lines from the caret; a marked range
+    /// hands over every line it touches instead. Four spaces are one unit,
+    /// and a tab counts as one too when it is taken back.
+    fn shift_lines(&mut self, direction: char, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        if chars.is_empty() {
+            return Outcome::Ignored;
+        }
+        let mut starts = if self.mode == Mode::VisualLine {
+            let Some((from, to)) = self.marked_lines(buffer) else {
+                return Outcome::Ignored;
+            };
+            self.line_starts(&chars, from, to)
+        } else if self.mode == Mode::Visual {
+            let caret = self.cursor.unwrap_or_else(|| buffer.caret());
+            let anchor = buffer.mark().unwrap_or(caret);
+            let (from, to) = (anchor.min(caret), anchor.max(caret));
+            self.line_starts(&chars, line_start(&chars, from), line_end(&chars, to))
+        } else {
+            let count = self.take_count();
+            let mut at = line_start(&chars, buffer.caret());
+            let mut found = Vec::new();
+            for _ in 0..count {
+                found.push(at);
+                let end = line_end(&chars, at);
+                if end >= chars.len() {
+                    break;
+                }
+                at = end + 1;
+            }
+            found
+        };
+        if starts.is_empty() {
+            return Outcome::Ignored;
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let first = starts[0];
+        for &at in starts.iter().rev() {
+            if direction == '>' {
+                buffer.set_caret(at);
+                buffer.insert(SHIFT);
+                continue;
+            }
+            let mut end = at;
+            let limit = (at + SHIFT.len()).min(chars.len());
+            while end < limit && chars[end] == ' ' {
+                end += 1;
+            }
+            if end == at && chars.get(at) == Some(&'\t') {
+                end += 1;
+            }
+            if end > at {
+                buffer.cut(at, end);
+            }
+        }
+        let text = buffer.text().chars().collect::<Vec<_>>();
+        let mut at = line_start(&text, first);
+        while at < text.len() && matches!(text[at], ' ' | '\t') {
+            at += 1;
+        }
+        buffer.set_caret(at);
+        if self.mode != Mode::Normal {
+            self.mode = Mode::Normal;
+            buffer.clear_mark();
+            self.leave_lines();
+        }
+        Outcome::Handled
+    }
+
+    /// Every line that begins inside `from..to`.
+    fn line_starts(&self, chars: &[char], from: usize, to: usize) -> Vec<usize> {
+        let mut starts = vec![line_start(chars, from)];
+        let mut at = line_end(chars, from);
+        while at < to {
+            let next = (at + 1).min(chars.len());
+            if next >= to || next > chars.len() {
+                break;
+            }
+            starts.push(next);
+            at = line_end(chars, next);
+        }
+        starts
     }
 
     /// `J`: the next line joins this one, its indent gone and one space in its
@@ -1099,10 +1198,58 @@ impl Vim {
         Outcome::Handled
     }
 
+    /// `*` and `#`: search for the word under the caret, forward or back.
+    /// The word becomes the last query, so `n` and `N` carry on from here.
+    /// A count asks for that many matches. On a blank the next word is the
+    /// one meant, the same word `w` would step onto.
+    fn search_word(&mut self, backward: bool, buffer: &mut Buffer) -> Outcome {
+        let times = self.take_count();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret();
+        let at = if chars.get(caret).is_some_and(|c| class(*c) != 0) {
+            caret
+        } else {
+            Motion::Word.at(&chars, caret)
+        };
+        if at >= chars.len() {
+            return Outcome::Ignored;
+        }
+        let Some((from, to)) = word_span(&chars, at, true) else {
+            return Outcome::Ignored;
+        };
+        if from == to {
+            return Outcome::Ignored;
+        }
+        let word: String = chars[from..to].iter().collect();
+        let mut query = Query::new(if backward { "?" } else { "/" }, backward);
+        for c in word.chars() {
+            query.push(c);
+        }
+        self.last_query = Some(query);
+        let needle: Vec<char> = word.chars().collect();
+        let mut start = if backward { caret } else { caret + 1 };
+        let mut found = None;
+        for _ in 0..times {
+            let Some((at, _)) = find(&chars, &needle, start, backward) else {
+                break;
+            };
+            found = Some(at);
+            start = if backward { at } else { at + 1 };
+        }
+        let Some(at) = found else {
+            return Outcome::Ignored;
+        };
+        buffer.set_caret(at);
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+
     /// `i` and `a` after a verb: `iw`/`aw` take the word under the caret
-    /// with or without a blank around it; a paired object (`"`, `'`, `(`,
-    /// `[`, `{`) takes what is inside the pair or the pair as well. A count
-    /// repeats the object, so `d2aw` takes two words and their blanks.
+    /// with or without a blank around it; `ip`/`ap` take the paragraph of
+    /// non-blank lines, with or without the blank that follows it; a paired
+    /// object (`"`, `'`, `(`, `[`, `{`) takes what is inside the pair or the
+    /// pair as well. A count repeats the object, so `d2aw` takes two words
+    /// and their blanks.
     fn take_object(
         &mut self,
         verb: char,
@@ -1112,7 +1259,7 @@ impl Vim {
         object: char,
     ) -> Outcome {
         let pair = PAIRS.iter().find(|(open, _)| *open == object);
-        if object != 'w' && pair.is_none() {
+        if object != 'w' && object != 'p' && pair.is_none() {
             return Outcome::Ignored;
         }
         let times = self.take_count();
@@ -1122,6 +1269,8 @@ impl Vim {
             let caret = buffer.caret();
             let span = if object == 'w' {
                 word_span(&chars, caret, inner)
+            } else if object == 'p' {
+                paragraph_span(&chars, caret, inner)
             } else {
                 let (open, close) = pair.expect("a paired object");
                 paired_span(&chars, caret, *open, *close, inner)
@@ -1633,6 +1782,77 @@ fn word_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)
     }
 }
 
+/// A paragraph: the run of non-blank lines the caret sits in. `ip` takes
+/// those lines with their breaks; `ap` also takes the blank run after them,
+/// or, when there is none, the one before. A caret already on a blank line
+/// takes that line alone.
+fn paragraph_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)> {
+    let len = chars.len();
+    if len == 0 {
+        return None;
+    }
+    let at = caret.min(len - 1);
+    let blank = |from: usize, to: usize| {
+        chars
+            .get(from..to)
+            .is_some_and(|line| line.iter().all(|c| c.is_whitespace()))
+    };
+
+    let start = line_start(chars, at);
+    let end = line_end(chars, at);
+    if blank(start, end) {
+        return Some((start, (end + 1).min(len)));
+    }
+
+    let mut from = start;
+    while from > 0 {
+        let previous_end = from - 1;
+        let previous_start = line_start(chars, previous_end);
+        if blank(previous_start, previous_end) {
+            break;
+        }
+        from = previous_start;
+    }
+    let mut to = end;
+    loop {
+        let next_start = (to + 1).min(len);
+        if next_start >= len {
+            break;
+        }
+        let next_end = line_end(chars, next_start);
+        if blank(next_start, next_end) {
+            break;
+        }
+        to = next_end;
+    }
+    let inner_to = (to + 1).min(len);
+    if inner {
+        return Some((from, inner_to));
+    }
+
+    let mut after = inner_to;
+    while after < len {
+        let end = line_end(chars, after);
+        if !blank(after, end) {
+            break;
+        }
+        after = (end + 1).min(len);
+    }
+    if after > inner_to {
+        return Some((from, after));
+    }
+    let mut before = from;
+    while before > 0 {
+        let previous_end = before - 1;
+        let previous_start = line_start(chars, previous_end);
+        if !blank(previous_start, previous_end) {
+            break;
+        }
+        before = previous_start;
+    }
+    Some((before, inner_to))
+}
+
 /// Which of vim's three kinds a character belongs to: blank, word, or other.
 fn class(c: char) -> u8 {
     if c.is_whitespace() {
@@ -1746,10 +1966,12 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
         (
-            "i|a + w|\"|'|(|[|{",
-            "the word or the pair under the caret, inside or with it",
+            "i|a + w|p|\"|'|(|[|{",
+            "the word, paragraph or pair under the caret, inside or with it",
         ),
         ("%", "hop to the other half of the pair under the caret"),
+        ("*|#", "search the word under the caret, forward or back"),
+        (">>|<<", "indent or outdent the line, the count of lines, or the marked lines"),
         ("J", "join the next line onto this one"),
         ("r{char}", "replace the character under the caret"),
         ("~", "turn the character's case over"),

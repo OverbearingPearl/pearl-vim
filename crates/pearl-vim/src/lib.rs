@@ -24,7 +24,7 @@
 
 use std::collections::BTreeMap;
 
-use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Unreachable};
+use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Query, Unreachable, find};
 
 /// The register a verb uses when no `"` named one.
 const UNNAMED: char = '"';
@@ -148,6 +148,11 @@ pub struct Vim {
     /// Whether `.` is playing a change back, so a replay is not itself a
     /// change and its keys are not written into a macro being recorded.
     repeating: bool,
+    /// The query being typed after `/` or `?`, and the last one `n`/`N` repeat.
+    query: Option<Query>,
+    last_query: Option<Query>,
+    /// Where the caret stood when the query began, to come back to on escape.
+    query_origin: usize,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
     /// which no verb of this editor's wrote. It is mirrored into the unnamed
     /// register whenever it changes.
@@ -179,6 +184,9 @@ impl Vim {
             last_change: Vec::new(),
             change: Vec::new(),
             repeating: false,
+            query: None,
+            last_query: None,
+            query_origin: 0,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -205,6 +213,9 @@ impl Vim {
             last_change: Vec::new(),
             change: Vec::new(),
             repeating: false,
+            query: None,
+            last_query: None,
+            query_origin: 0,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -231,6 +242,16 @@ impl Vim {
         &self.registers
     }
 
+    /// The query being typed, for a host that wants to draw its prompt.
+    pub fn query(&self) -> Option<&Query> {
+        self.query.as_ref()
+    }
+
+    /// The last confirmed query, for a host showing what `n` repeats.
+    pub fn last_query(&self) -> Option<&Query> {
+        self.last_query.as_ref()
+    }
+
     /// The table the current mode reads from.
     pub fn map(&self) -> KeyMap {
         match self.mode {
@@ -243,7 +264,7 @@ impl Vim {
     /// `.` can play back the last change; keys arriving from a replay answer
     /// through `handle_one` below and never become a change of their own.
     pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
-        if self.repeating || self.depth > 0 {
+        if self.repeating || self.depth > 0 || self.query.is_some() {
             return self.handle_one(key, buffer, map);
         }
         // A `.` in Normal manages `last_change` itself; in Insert it is a
@@ -316,6 +337,9 @@ impl Vim {
     }
 
     fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        if self.query.is_some() {
+            return self.query_key(key, buffer);
+        }
         // The `q` that stops a recording is not part of it, and neither is
         // anything typed while a sequence is half-done: those keys are
         // recorded below, in the order they were pressed.
@@ -420,6 +444,87 @@ impl Vim {
             }
         }
         outcome
+    }
+
+    /// One key while a query is live. Letters grow the query, backspace takes
+    /// one back, enter keeps the match and escape returns to where the hand
+    /// began. Every change re-runs the search from the origin, so a shorter
+    /// query finds the same first match a longer one did rather than drifting
+    /// forward from wherever the caret had landed.
+    fn query_key(&mut self, key: Key, buffer: &mut Buffer) -> Outcome {
+        match key.code {
+            Code::Enter => return self.confirm_query(buffer),
+            Code::Escape => return self.cancel_query(buffer),
+            Code::Backspace => {
+                self.query.as_mut().expect("a query is live").pop();
+            }
+            Code::Char(c) if !key.ctrl && !key.alt => {
+                self.query.as_mut().expect("a query is live").push(c);
+            }
+            _ => return Outcome::Ignored,
+        }
+        self.search_query(buffer)
+    }
+
+    /// Move the caret to the match and mark its range so the host can draw a
+    /// highlight. A query with nothing typed leaves the caret where it was:
+    /// an empty needle matches nothing.
+    fn search_query(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.query.as_ref() else {
+            return Outcome::Ignored;
+        };
+        if query.is_empty() {
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let needle: Vec<char> = query.text().chars().collect();
+        let Some((from, to)) = find(&chars, &needle, self.query_origin, query.backward()) else {
+            buffer.clear_mark();
+            return Outcome::Handled;
+        };
+        buffer.set_caret(from);
+        buffer.set_mark(to);
+        Outcome::Handled
+    }
+
+    fn confirm_query(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.query.take() else {
+            return Outcome::Ignored;
+        };
+        self.last_query = Some(query);
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+
+    fn cancel_query(&mut self, buffer: &mut Buffer) -> Outcome {
+        self.query = None;
+        buffer.set_caret(self.query_origin);
+        Outcome::Handled
+    }
+
+    /// `n` and `N`: repeat the last confirmed query, in the same direction or
+    /// the other. The caret is the new origin, so each press walks to the next
+    /// match without a query of its own.
+    fn repeat_query(&mut self, same: bool, buffer: &mut Buffer) -> Outcome {
+        let Some(query) = self.last_query.as_ref() else {
+            return Outcome::Ignored;
+        };
+        let backward = if same { query.backward() } else { !query.backward() };
+        let text = query.text().to_string();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let needle: Vec<char> = text.chars().collect();
+        let caret = buffer.caret();
+        let from = if backward { caret } else { caret + 1 };
+        let Some((start, to)) = find(&chars, &needle, from, backward) else {
+            return Outcome::Ignored;
+        };
+        buffer.set_caret(start);
+        buffer.set_mark(to);
+        // The match is briefly marked, then lifted: `n` is a motion, not a
+        // selection the hand asked for.
+        buffer.clear_mark();
+        Outcome::Handled
     }
 
     /// `.`: play back the keys of the last change. A count typed before the
@@ -586,6 +691,14 @@ impl Vim {
         named: Option<char>,
     ) -> Outcome {
         if !key.ctrl && !key.alt {
+            if let Code::Char(c @ ('/' | '?')) = key.code {
+                self.query = Some(Query::new(if c == '/' { "/" } else { "?" }, c == '?'));
+                self.query_origin = buffer.caret();
+                return Outcome::Handled;
+            }
+            if let Code::Char(c @ ('n' | 'N')) = key.code {
+                return self.repeat_query(c == 'n', buffer);
+            }
             if let Code::Char('"') = key.code {
                 self.pending = Some(Pending::Name);
                 return Outcome::Handled;
@@ -1445,6 +1558,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ),
         ("f|F|t|T", "find a character on this line, on it or just before it"),
         (";|,", "repeat the last find, or go the other way"),
+        ("/|?", "search forward or back; type, Enter confirms, Esc cancels"),
+        ("n|N", "find the query again, going the other way with N"),
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
         ("J", "join the next line onto this one"),

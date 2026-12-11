@@ -1,7 +1,7 @@
 //! Stories of Vim's modes: what a key means depends on the mode, and the
 //! operators take the line or the marked words.
 
-use pearl_text::{Buffer, Command, Key, Outcome};
+use pearl_text::{Buffer, Code, Command, Key, Outcome};
 use pearl_vim::{Mode, Register, Vim};
 use rstest::rstest;
 
@@ -771,4 +771,117 @@ fn given_a_change_being_recorded_when_dot_replays_then_the_replayed_keys_are_not
         Some(&[Key::ch('x'), Key::ch('.')][..]),
         "the macro holds the dot key, not the change dot replayed"
     );
+}
+
+#[rstest]
+fn given_normal_mode_when_slash_arrives_then_a_forward_query_begins() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('/')),
+        Outcome::Handled,
+        "slash begins a query"
+    );
+    let query = vim.query().expect("a query is now live");
+    assert_eq!(query.prompt(), "/");
+    assert!(!query.backward());
+    assert!(query.is_empty());
+}
+
+#[rstest]
+fn given_a_typed_query_when_characters_arrive_then_the_caret_finds_each_match() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two one");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    press(&mut vim, &mut buffer, Key::ch('o'));
+    press(&mut vim, &mut buffer, Key::ch('n'));
+    press(&mut vim, &mut buffer, Key::ch('e'));
+    assert_eq!(buffer.caret(), 0, "the first match is at the start");
+    assert_eq!(
+        buffer.selection(),
+        Some((0, 3)),
+        "the match is marked so the host can draw it"
+    );
+    assert_eq!(vim.query().unwrap().text(), "one");
+    press(&mut vim, &mut buffer, Key::ch('x'));
+    assert_eq!(vim.query().unwrap().text(), "onex", "letters are query text");
+    assert_eq!(buffer.text(), "one two one", "the query never writes to the buffer");
+}
+
+#[rstest]
+fn given_a_query_when_backspace_arrives_then_the_last_letter_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "one");
+    press(&mut vim, &mut buffer, Key::new(Code::Backspace));
+    assert_eq!(vim.query().unwrap().text(), "on");
+}
+
+#[rstest]
+fn given_a_query_when_enter_arrives_then_it_is_confirmed_without_handing_the_form_in() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "two");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::enter()),
+        Outcome::Handled,
+        "enter confirms the query, not the draft"
+    );
+    assert!(vim.query().is_none(), "the query is over");
+    assert_eq!(buffer.selection(), None, "the match highlight is lifted");
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_a_query_when_escape_arrives_then_the_caret_goes_back_where_it_was() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "two");
+    assert_eq!(buffer.caret(), 4);
+    press(&mut vim, &mut buffer, Key::escape());
+    assert!(vim.query().is_none());
+    assert_eq!(buffer.caret(), 0, "a cancelled query leaves the caret alone");
+    assert_eq!(buffer.text(), "one two", "a query never writes to the buffer");
+}
+
+#[rstest]
+fn given_a_question_mark_when_letters_arrive_then_the_query_searches_backward() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two one");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(10);
+    press(&mut vim, &mut buffer, Key::ch('?'));
+    keys(&mut vim, &mut buffer, "one");
+    let query = vim.query().unwrap();
+    assert_eq!(query.prompt(), "?");
+    assert!(query.backward());
+    assert_eq!(buffer.caret(), 8, "the previous match is behind the caret");
+}
+
+#[rstest]
+fn given_a_confirmed_query_when_n_arrives_then_the_next_match_is_found() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two one three one");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "one");
+    press(&mut vim, &mut buffer, Key::enter());
+    press(&mut vim, &mut buffer, Key::ch('n'));
+    assert_eq!(buffer.caret(), 8, "n repeats the last query forward");
+    press(&mut vim, &mut buffer, Key::ch('N'));
+    assert_eq!(buffer.caret(), 0, "N goes back the other way");
 }

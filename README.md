@@ -22,6 +22,13 @@ is the unnamed one.
 The buffer it edits is `pearl-text`'s; the terminal that shows it belongs to
 whoever drives this crate.
 
+`/` and `?` open a search; letters grow the query and move the caret to each
+match, `Enter` keeps it and `Esc` returns to where the search began. A query
+never writes to the buffer. `n` and `N` repeat the last one in either
+direction. The search itself is `pearl-text`'s `find`, so the query matches in
+characters and not bytes. A host reads `query()` to draw the prompt: the
+editor owns the query, the host owns the screen.
+
 Vim's words are not the plain field's words: `w`, `b` and `e` treat a run
 of letters, digits and underscores as one word and a run of any other
 non-blank as another, which is why they live in this crate and not in

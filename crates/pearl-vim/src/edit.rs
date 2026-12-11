@@ -735,4 +735,105 @@ impl Vim {
         buffer.set_mark(caret);
         Outcome::Handled
     }
+    /// The span a `ys` motion covers, from the caret to where the motion
+    /// lands, in ascending order.
+    pub(crate) fn surround_motion_span(
+        &mut self,
+        c: char,
+        buffer: &Buffer,
+    ) -> Option<(usize, usize)> {
+        let motion = match c {
+            'w' => Motion::Word,
+            'b' => Motion::WordBack,
+            'e' => Motion::WordEnd,
+            '$' => Motion::LineEnd,
+            '^' => Motion::FirstNonBlank,
+            '0' => Motion::LineStart,
+            _ => return None,
+        };
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let from = buffer.caret();
+        let to = motion.at(&chars, from);
+        Some((from.min(to), from.max(to)))
+    }
+    /// The span a `ys` text object covers: word, paragraph or a paired run.
+    pub(crate) fn surround_object_span(
+        &mut self,
+        object: char,
+        inner: bool,
+        buffer: &Buffer,
+    ) -> Option<(usize, usize)> {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret();
+        if object == 'w' {
+            word_span(&chars, caret, inner)
+        } else if object == 'p' {
+            paragraph_span(&chars, caret, inner)
+        } else {
+            let (open, close) = pair_for(object)?;
+            paired_span(&chars, caret, open, close, inner)
+        }
+    }
+    /// `ys`: put a pair of delimiters around a measured span. The closing
+    /// half is written first so the opening one's position cannot move.
+    pub(crate) fn surround_add(
+        &mut self,
+        from: usize,
+        to: usize,
+        (open, close): (char, char),
+        buffer: &mut Buffer,
+    ) -> Outcome {
+        if from == to {
+            return Outcome::Ignored;
+        }
+        buffer.set_caret(to);
+        buffer.insert(&close.to_string());
+        buffer.set_caret(from);
+        buffer.insert(&open.to_string());
+        buffer.set_caret(from);
+        Outcome::Handled
+    }
+    /// The delimiters of the pair at the caret, including both halves: the
+    /// span a `ds` or `cs` rewrites.
+    fn surround_pair_span(&self, pair: (char, char), buffer: &Buffer) -> Option<(usize, usize)> {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        paired_span(&chars, buffer.caret(), pair.0, pair.1, false)
+    }
+    /// `ds`: take both halves of the pair at the caret away. The later half
+    /// is taken first so the earlier one's position cannot move.
+    pub(crate) fn surround_delete(&mut self, pair: (char, char), buffer: &mut Buffer) -> Outcome {
+        let Some((from, to)) = self.surround_pair_span(pair, buffer) else {
+            return Outcome::Ignored;
+        };
+        if to <= from + 1 {
+            return Outcome::Ignored;
+        }
+        buffer.cut(to - 1, to);
+        buffer.cut(from, from + 1);
+        buffer.set_caret(from);
+        Outcome::Handled
+    }
+    /// `cs`: take the old pair's halves away and write the new ones in their
+    /// place. Both halves are rewritten back to front.
+    pub(crate) fn surround_change(
+        &mut self,
+        old: (char, char),
+        new: (char, char),
+        buffer: &mut Buffer,
+    ) -> Outcome {
+        let Some((from, to)) = self.surround_pair_span(old, buffer) else {
+            return Outcome::Ignored;
+        };
+        if to <= from + 1 {
+            return Outcome::Ignored;
+        }
+        buffer.cut(to - 1, to);
+        buffer.cut(from, from + 1);
+        buffer.set_caret(to - 2);
+        buffer.insert(&new.1.to_string());
+        buffer.set_caret(from);
+        buffer.insert(&new.0.to_string());
+        buffer.set_caret(from);
+        Outcome::Handled
+    }
 }

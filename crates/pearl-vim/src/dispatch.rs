@@ -2,6 +2,7 @@
 //! `.` changes, the two-key sequences, and the table of host commands all meet
 //! here; the verbs themselves are in [`super::edit`] and [`super::query`].
 use crate::motion::Motion;
+use crate::text::pair_for;
 use crate::*;
 
 impl Vim {
@@ -219,6 +220,68 @@ impl Vim {
                 Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer),
                 _ => Outcome::Ignored,
             },
+            Pending::SurroundAdd { named } => match key.code {
+                Code::Char(c @ ('i' | 'a')) if !key.ctrl && !key.alt => {
+                    self.pending = Some(Pending::SurroundObject {
+                        named,
+                        inner: c == 'i',
+                    });
+                    Outcome::Handled
+                }
+                Code::Char(c) if !key.ctrl && !key.alt => {
+                    match self.surround_motion_span(c, buffer) {
+                        Some((from, to)) => {
+                            self.pending = Some(Pending::SurroundWith { from, to });
+                            Outcome::Handled
+                        }
+                        None => Outcome::Ignored,
+                    }
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::SurroundObject { inner, .. } => match key.code {
+                Code::Char(object) if !key.ctrl && !key.alt => {
+                    match self.surround_object_span(object, inner, buffer) {
+                        Some((from, to)) => {
+                            self.pending = Some(Pending::SurroundWith { from, to });
+                            Outcome::Handled
+                        }
+                        None => Outcome::Ignored,
+                    }
+                }
+                _ => Outcome::Ignored,
+            },
+            Pending::SurroundWith { from, to } => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => match pair_for(c) {
+                    Some(pair) => self.surround_add(from, to, pair, buffer),
+                    None => Outcome::Ignored,
+                },
+                _ => Outcome::Ignored,
+            },
+            Pending::SurroundDelete => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => match pair_for(c) {
+                    Some(pair) => self.surround_delete(pair, buffer),
+                    None => Outcome::Ignored,
+                },
+                _ => Outcome::Ignored,
+            },
+            Pending::SurroundChangeOld => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => match pair_for(c) {
+                    Some(old) => {
+                        self.pending = Some(Pending::SurroundChangeNew { old });
+                        Outcome::Handled
+                    }
+                    None => Outcome::Ignored,
+                },
+                _ => Outcome::Ignored,
+            },
+            Pending::SurroundChangeNew { old } => match key.code {
+                Code::Char(c) if !key.ctrl && !key.alt => match pair_for(c) {
+                    Some(new) => self.surround_change(old, new, buffer),
+                    None => Outcome::Ignored,
+                },
+                _ => Outcome::Ignored,
+            },
             Pending::Ex(mut typed) => match key.code {
                 Code::Char('/') if !key.ctrl && !key.alt => {
                     let all = match typed.as_str() {
@@ -374,6 +437,18 @@ impl Vim {
             }
         }
         match (prefix, key.code) {
+            ('y', Code::Char('s')) => {
+                self.pending = Some(Pending::SurroundAdd { named });
+                Outcome::Handled
+            }
+            ('d', Code::Char('s')) => {
+                self.pending = Some(Pending::SurroundDelete);
+                Outcome::Handled
+            }
+            ('c', Code::Char('s')) => {
+                self.pending = Some(Pending::SurroundChangeOld);
+                Outcome::Handled
+            }
             ('g', Code::Char('g')) => {
                 self.push_jump(buffer.caret());
                 buffer.first();

@@ -68,6 +68,12 @@ edge of a line the new character is written before it -- and `Backspace`
 steps back over what was written without taking it away. `Esc` returns to
 Normal and `.` repeats a finished session.
 
+`ys` puts a pair around a target, so `ysiw"` wraps the word under the caret
+and `ysaw(` wraps it with the blank beside it. A motion names the target too,
+and a delimiter may be either half of a pair: `ds(` and `ds)` both take the
+parentheses at the caret away, and `cs"'` turns double quotes into single
+ones. A delimiter that names no pair writes nothing.
+
 `:s/old/new` and `:%s/old/new` write a replacement over every match, on the
 caret's line or in the whole draft. The two halves stay separate in `Query`,
 so a host reads `prompt`, `text` and `replacement()` and draws the command

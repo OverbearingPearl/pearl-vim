@@ -204,6 +204,18 @@ enum Pending {
     Replace,
     /// `@`, waiting for the register to play.
     Play,
+    /// `ys`: the target to wrap, then a delimiter.
+    SurroundAdd { named: Option<char> },
+    /// `ys` then `i` or `a`: the object to wrap and whether to keep its edges.
+    SurroundObject { named: Option<char>, inner: bool },
+    /// `ys` with a target measured: the span to wrap, waiting for a delimiter.
+    SurroundWith { from: usize, to: usize },
+    /// `ds`: waiting for the delimiter of the pair to take away.
+    SurroundDelete,
+    /// `cs`: waiting for the delimiter of the pair to replace.
+    SurroundChangeOld,
+    /// `cs`: the old pair, waiting for the delimiter of the new one.
+    SurroundChangeNew { old: (char, char) },
     /// `:`, waiting for an ex command; the first slash turns `s` or `%s` into
     /// a substitution and opens its two halves.
     Ex(String),

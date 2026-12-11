@@ -4,7 +4,17 @@
 use pearl_text::{Buffer, Outcome};
 
 /// The pairs vim's `%` and the paired text objects know about.
-pub(crate) const PAIRS: [(char, char); 5] = [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
+pub(crate) const PAIRS: [(char, char); 5] =
+    [('(', ')'), ('[', ']'), ('{', '}'), ('"', '"'), ('\'', '\'')];
+
+/// The pair a surround delimiter names. Either half may be typed: `(` and
+/// `)` both mean the parenthesis pair, while a quote names itself.
+pub(crate) fn pair_for(c: char) -> Option<(char, char)> {
+    PAIRS
+        .iter()
+        .copied()
+        .find(|&(open, close)| c == open || c == close)
+}
 
 /// The other half of the pair under the caret. For an opener we look
 /// ahead, for a closer we look back; a symmetric quote standing on the
@@ -48,7 +58,11 @@ pub(crate) fn paired_span(
         (0..=at).rev().find(|&i| i < len && chars[i] == open)?
     };
     let right = (left + 1..len).find(|&i| chars[i] == close)?;
-    Some(if inner { (left + 1, right) } else { (left, right + 1) })
+    Some(if inner {
+        (left + 1, right)
+    } else {
+        (left, right + 1)
+    })
 }
 
 /// The word under the caret. `iw` is just that run of characters. `aw`

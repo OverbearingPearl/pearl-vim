@@ -107,6 +107,12 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "i|a + w|p|\"|'|(|[|{",
             "the word, paragraph or pair under the caret, inside or with it",
         ),
+        (
+            "ys + object + pair",
+            "wrap a word or object: ysiw\" wraps the word in quotes",
+        ),
+        ("ds + pair", "take away the pair at the caret: ds(, ds\""),
+        ("cs + old + new", "change one pair into another: cs\"'"),
         ("%", "hop to the other half of the pair under the caret"),
         ("*|#", "search the word under the caret, forward or back"),
         (

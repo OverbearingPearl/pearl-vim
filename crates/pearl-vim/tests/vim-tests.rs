@@ -1882,3 +1882,82 @@ fn given_no_query_history_when_meta_p_arrives_then_nothing_is_recalled() {
         "an empty history recalls nothing"
     );
 }
+
+#[rstest]
+fn given_a_word_when_ys_iw_quote_arrives_then_the_word_is_wrapped() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "ysiw\"");
+    assert_eq!(
+        buffer.text(),
+        "\"hello\" world",
+        "the word gained a pair of quotes"
+    );
+}
+
+#[rstest]
+fn given_a_parenthesised_word_when_ds_arrives_then_the_pair_is_removed() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("(hello) world");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "ds(");
+    assert_eq!(
+        buffer.text(),
+        "hello world",
+        "the parentheses were taken away"
+    );
+}
+
+#[rstest]
+fn given_a_quoted_word_when_cs_arrives_then_the_pair_is_changed() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("\"hello\" world");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "cs\"'");
+    assert_eq!(
+        buffer.text(),
+        "'hello' world",
+        "double quotes became single"
+    );
+}
+
+#[rstest]
+fn given_a_bracketed_word_when_ds_arrives_then_the_brackets_go() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("[hello] world");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "ds]");
+    assert_eq!(
+        buffer.text(),
+        "hello world",
+        "either half names the bracket pair"
+    );
+}
+
+#[rstest]
+fn given_a_parenthesised_word_when_cs_arrives_then_the_pair_changes() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("(hello) world");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "cs({");
+    assert_eq!(buffer.text(), "{hello} world", "parentheses became braces");
+}
+
+#[rstest]
+fn given_no_pair_at_the_caret_when_ds_arrives_then_nothing_happens() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "ds(");
+    assert_eq!(buffer.text(), "hello world");
+}
+
+#[rstest]
+fn given_a_word_when_ys_with_an_unknown_delimiter_arrives_then_nothing_is_written() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "ysiw#");
+    assert_eq!(buffer.text(), "hello world", "a non-pair writes nothing");
+}

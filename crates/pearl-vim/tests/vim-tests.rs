@@ -1345,3 +1345,79 @@ fn keys_result(vim: &mut Vim, buffer: &mut Buffer, typed: &str) -> Outcome {
     }
     outcome
 }
+
+#[rstest]
+fn given_a_word_when_uppercase_motion_arrives_then_it_is_uppercased_without_losing_text() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gUw");
+    assert_eq!(buffer.text(), "HELLO world");
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_word_when_lowercase_motion_arrives_then_it_is_lowercased() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("HELLO world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "guw");
+    assert_eq!(buffer.text(), "hello world");
+}
+
+#[rstest]
+fn given_a_word_when_toggle_motion_arrives_then_each_case_is_turned_over() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("Hello world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "g~w");
+    assert_eq!(buffer.text(), "hELLO world");
+}
+
+#[rstest]
+fn given_a_line_when_uppercase_line_arrives_then_the_whole_line_is_uppercased() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gUU");
+    assert_eq!(buffer.text(), "HELLO WORLD");
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_word_when_uppercase_object_arrives_then_the_inner_object_is_uppercased() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(6);
+    keys(&mut vim, &mut buffer, "gUiw");
+    assert_eq!(buffer.text(), "hello WORLD");
+}
+
+#[rstest]
+fn given_a_character_selection_when_uppercase_arrives_then_the_marked_words_are_uppercased() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    keys(&mut vim, &mut buffer, "gU");
+    assert_eq!(buffer.text(), "ONE two three");
+    assert_eq!(vim.mode(), Mode::Normal, "a case change leaves visual mode");
+    assert_eq!(buffer.selection(), None);
+}
+
+#[rstest]
+fn given_a_filled_register_when_a_case_change_runs_then_the_register_is_untouched() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "yy");
+    assert_eq!(register(&vim, '"'), Some("one two\n"));
+    buffer.set_caret(4);
+    keys(&mut vim, &mut buffer, "gUw");
+    assert_eq!(
+        register(&vim, '"'),
+        Some("one two\n"),
+        "a case change is not a yank or a kill"
+    );
+}

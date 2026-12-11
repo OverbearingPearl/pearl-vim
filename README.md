@@ -40,6 +40,9 @@ mark touches. Neither needs more of the host than the keys it already sends.
 `v` and `V` mark characters and whole lines; `gv` marks the last selection
 again, keeping both ends and whether it was line-wise, so an escape or an
 operator that consumed the mark does not make the hand select it twice.
+`gU`, `gu` and `g~` change case over a motion, a text object, a whole line
+(`gUU`) or the current mark. They rewrite the span without killing it: no
+register is touched and no insert begins.
 
 `:s/old/new` and `:%s/old/new` write a replacement over every match, on the
 caret's line or in the whole draft. The two halves stay separate in `Query`,

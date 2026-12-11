@@ -1009,13 +1009,23 @@ impl Vim {
                 Outcome::Handled
             }
             ('g', Code::Char('v')) => self.reselect(buffer),
-            (prefix @ ('d' | 'c' | 'y'), Code::Char(c)) if c == prefix => {
+            ('g', Code::Char(c @ ('U' | 'u' | '~'))) => {
+                // In visual mode `gU` needs no third key: the mark is the
+                // target. Otherwise wait for the motion or object to take.
+                if self.mode != Mode::Normal {
+                    self.take_line(c, buffer, named)
+                } else {
+                    self.pending = Some(Pending::Prefix { key: c, named });
+                    Outcome::Handled
+                }
+            }
+            (prefix @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) if c == prefix => {
                 self.take_line(prefix, buffer, named)
             }
             (prefix @ ('>' | '<'), Code::Char(c)) if c == prefix => {
                 self.shift_lines(prefix, buffer)
             }
-            (verb @ ('d' | 'c' | 'y'), Code::Char(c @ ('i' | 'a'))) => {
+            (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c @ ('i' | 'a'))) => {
                 self.pending = Some(Pending::Object {
                     verb,
                     named,
@@ -1023,7 +1033,7 @@ impl Vim {
                 });
                 Outcome::Handled
             }
-            (verb @ ('d' | 'c' | 'y'), Code::Char(c)) => {
+            (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) => {
                 let motion = match c {
                     'w' => Some(if verb == 'c' {
                         Motion::ChangeWord
@@ -1350,6 +1360,9 @@ impl Vim {
         if from == to {
             return Outcome::Ignored;
         }
+        if matches!(verb, 'U' | 'u' | '~') {
+            return turn_case_span(buffer, chars, from, to, verb);
+        }
         let text = match verb {
             'y' => chars[from..to].iter().collect::<String>(),
             _ => buffer.cut(from, to),
@@ -1534,6 +1547,13 @@ impl Vim {
         // what a line mark takes when one was; only a character mark hands
         // over words.
         let linewise = self.mode != Mode::Visual;
+        if matches!(verb, 'U' | 'u' | '~') {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let outcome = turn_case_span(buffer, &chars, from, to, verb);
+            self.mode = Mode::Normal;
+            self.leave_lines();
+            return outcome;
+        }
         let mut text = match verb {
             'y' => buffer
                 .text()
@@ -2040,6 +2060,40 @@ fn paragraph_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, u
     Some((before, inner_to))
 }
 
+/// Change the case of a span in place and leave the caret at its far end.
+/// A case change is not a kill: nothing goes to a register, the mark is
+/// lifted, and the buffer's own undo keeps one step for it. `~` turns each
+/// character over, leaving the ones with no case alone.
+fn turn_case_span(
+    buffer: &mut Buffer,
+    chars: &[char],
+    from: usize,
+    to: usize,
+    how: char,
+) -> Outcome {
+    let turned: String = match how {
+        'U' => chars[from..to].iter().collect::<String>().to_uppercase(),
+        'u' => chars[from..to].iter().collect::<String>().to_lowercase(),
+        _ => chars[from..to]
+            .iter()
+            .map(|c| {
+                if c.is_uppercase() {
+                    c.to_lowercase().collect::<String>()
+                } else {
+                    c.to_uppercase().collect::<String>()
+                }
+            })
+            .collect(),
+    };
+    let end = from + turned.chars().count();
+    buffer.cut(from, to);
+    buffer.set_caret(from);
+    buffer.insert(&turned);
+    buffer.set_caret(end);
+    buffer.clear_mark();
+    Outcome::Handled
+}
+
 /// Which of vim's three kinds a character belongs to: blank, word, or other.
 fn class(c: char) -> u8 {
     if c.is_whitespace() {
@@ -2177,6 +2231,11 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("@{reg}|@@", "play a register, and the one played last"),
         ("v", "pick the words a motion crosses"),
         ("V", "mark whole lines"),
+        ("gv", "mark the last selection again, in the same mode"),
+        (
+            "gU|gu|g~",
+            "upper, lower, or turn over the case of a motion, object, line or mark",
+        ),
         (".", "do the last change again, with a count of your own"),
         ("u", "undo"),
         ("C-r", "put back what undo took"),

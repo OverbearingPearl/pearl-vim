@@ -885,3 +885,135 @@ fn given_a_confirmed_query_when_n_arrives_then_the_next_match_is_found() {
     press(&mut vim, &mut buffer, Key::ch('N'));
     assert_eq!(buffer.caret(), 0, "N goes back the other way");
 }
+
+#[rstest]
+fn given_the_caret_inside_a_word_when_ciw_arrives_then_the_whole_word_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5); // inside "two"
+    keys(&mut vim, &mut buffer, "ciw");
+    assert_eq!(buffer.text(), "one  three", "iw takes the whole word, not just the tail");
+    assert_eq!(vim.mode(), Mode::Insert, "c still opens insert");
+    assert_eq!(register(&vim, '"'), Some("two"));
+}
+
+#[rstest]
+fn given_a_word_when_diw_arrives_then_the_surrounding_space_stays() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5);
+    keys(&mut vim, &mut buffer, "diw");
+    assert_eq!(buffer.text(), "one  three", "iw leaves the blanks alone");
+}
+
+#[rstest]
+fn given_a_word_when_daw_arrives_then_the_trailing_space_goes_too() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5);
+    keys(&mut vim, &mut buffer, "daw");
+    assert_eq!(buffer.text(), "one three", "aw takes the word and one blank after it");
+    assert_eq!(register(&vim, '"'), Some("two "));
+}
+
+#[rstest]
+fn given_the_last_word_when_daw_arrives_then_the_space_before_it_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5);
+    keys(&mut vim, &mut buffer, "daw");
+    assert_eq!(buffer.text(), "one", "aw takes the space before a trailing word");
+    assert_eq!(register(&vim, '"'), Some(" two"));
+}
+
+#[rstest]
+fn given_an_incomplete_object_when_i_arrives_then_the_key_is_waiting_for_the_object() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    press(&mut vim, &mut buffer, Key::ch('i'));
+    assert_eq!(vim.pending(), Some('i'), "i waits for the object key");
+    assert_eq!(buffer.text(), "one two", "nothing changed while waiting");
+}
+
+#[rstest]
+fn given_a_count_before_ciw_when_it_runs_then_that_many_words_go() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three four");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "d2aw");
+    assert_eq!(buffer.text(), "three four", "a count repeats the object");
+    assert_eq!(register(&vim, '"'), Some("two "), "the last taken words are kept");
+}
+
+#[rstest]
+fn given_the_caret_inside_quotes_when_ci_quote_arrives_then_the_quoted_text_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one \"two\" three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(6); // inside "two"
+    keys(&mut vim, &mut buffer, "ci\"");
+    assert_eq!(buffer.text(), "one \"\" three", "i\" takes the text inside");
+    assert_eq!(vim.mode(), Mode::Insert);
+    assert_eq!(register(&vim, '"'), Some("two"));
+}
+
+#[rstest]
+fn given_the_caret_inside_quotes_when_da_quote_arrives_then_the_quotes_go_too() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one \"two\" three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(6);
+    keys(&mut vim, &mut buffer, "da\"");
+    assert_eq!(buffer.text(), "one  three", "a\" takes the quotes as well");
+    assert_eq!(register(&vim, '"'), Some("\"two\""));
+}
+
+#[rstest]
+fn given_the_caret_on_a_quote_when_di_quote_arrives_then_the_text_inside_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("\"two\"");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0); // on the opening quote
+    keys(&mut vim, &mut buffer, "di\"");
+    assert_eq!(buffer.text(), "\"\"", "standing on the quote still finds the pair");
+}
+
+#[rstest]
+fn given_the_caret_inside_parens_when_ci_paren_arrives_then_the_text_inside_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("call(a, b)");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(7); // inside (a, b)
+    keys(&mut vim, &mut buffer, "ci(");
+    assert_eq!(buffer.text(), "call()", "i( takes the text inside the parens");
+    assert_eq!(register(&vim, '"'), Some("a, b"));
+}
+
+#[rstest]
+fn given_the_caret_inside_brackets_when_da_bracket_arrives_then_the_brackets_go_too() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("a[one]b");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(3);
+    keys(&mut vim, &mut buffer, "da[");
+    assert_eq!(buffer.text(), "ab", "a[ takes the brackets as well");
+    assert_eq!(register(&vim, '"'), Some("[one]"));
+}
+
+#[rstest]
+fn given_no_pair_when_da_quote_arrives_then_nothing_changes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "da\"");
+    assert_eq!(buffer.text(), "one two", "no quotes means no object");
+}

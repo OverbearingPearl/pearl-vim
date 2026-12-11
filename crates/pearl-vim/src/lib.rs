@@ -1,10 +1,11 @@
 //! vim --- Normal, Insert and Visual, and the verbs a paragraph is written
 //! with, as a state machine.
 //!
-//! Not the whole of Vim: no text objects. What is here is
-//! the shape -- a mode decides what a key means, an operator takes a target,
-//! a count repeats it, `.` does the last change again -- because that shape is
-//! what a person's hands remember.
+//! Not the whole of Vim: the text objects are `iw`/`aw` and the common
+//! pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); paragraphs
+//! and tags are not here. What is here is the shape -- a mode decides what a
+//! key means, an operator takes a target, a count repeats it, `.` does the
+//! last change again -- because that shape is what a person's hands remember.
 //!
 //! `q{register}` records the keys that follow into a register and
 //! `@{register}` plays them back; `@@` plays the one played last. A replay
@@ -110,6 +111,10 @@ enum Pending {
     Named(char),
     /// `q`, waiting for the register a macro is recorded into.
     Record,
+    /// `d`/`c`/`y` then `i` or `a`, waiting for the object key. `inner`
+    /// says whether the surroundings (a space after a word, the quotes
+    /// around a word) are left out.
+    Object { verb: char, named: Option<char>, inner: bool },
     /// `r`'s letter: the key after it is the character to write.
     Replace,
     /// `@`, waiting for the register to play.
@@ -231,6 +236,7 @@ impl Vim {
     pub fn pending(&self) -> Option<char> {
         match self.pending {
             Some(Pending::Prefix { key, .. }) => Some(key),
+            Some(Pending::Object { inner, .. }) => Some(if inner { 'i' } else { 'a' }),
             Some(Pending::Replace) => Some('r'),
             _ => None,
         }
@@ -565,6 +571,12 @@ impl Vim {
     fn resume(&mut self, pending: Pending, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         match pending {
             Pending::Prefix { key: prefix, named } => self.finish(prefix, named, key, buffer),
+            Pending::Object { verb, named, inner } => match key.code {
+                Code::Char(object) if !key.ctrl && !key.alt => {
+                    self.take_object(verb, buffer, named, inner, object)
+                }
+                _ => Outcome::Ignored,
+            },
             Pending::Find { backwards, till } => match key.code {
                 Code::Char(c) if !key.ctrl && !key.alt => {
                     self.last_find = Some((c, backwards, till));
@@ -805,6 +817,14 @@ impl Vim {
             (prefix @ ('d' | 'c' | 'y'), Code::Char(c)) if c == prefix => {
                 self.take_line(prefix, buffer, named)
             }
+            (verb @ ('d' | 'c' | 'y'), Code::Char(c @ ('i' | 'a'))) => {
+                self.pending = Some(Pending::Object {
+                    verb,
+                    named,
+                    inner: c == 'i',
+                });
+                Outcome::Handled
+            }
             (verb @ ('d' | 'c' | 'y'), Code::Char(c)) => {
                 let motion = match c {
                     'w' => Some(if verb == 'c' {
@@ -1014,28 +1034,86 @@ impl Vim {
             let chars: Vec<char> = buffer.text().chars().collect();
             let caret = buffer.caret();
             let to = motion.at(&chars, caret);
-            let (from, to) = (caret.min(to), caret.max(to));
-            if from == to {
+            let span = (caret.min(to), caret.max(to));
+            if span.0 == span.1 {
                 break;
             }
-            let text = match verb {
-                'y' => chars[from..to].iter().collect::<String>(),
-                _ => buffer.cut(from, to),
-            };
-            if verb == 'y' {
-                buffer.clear_mark();
-            }
-            buffer.set_caret(from);
-            self.registers.insert(
-                named.unwrap_or(UNNAMED),
-                Register::Words {
-                    text,
-                    linewise: false,
-                },
-            );
-            outcome = Outcome::Handled;
+            outcome = self.take_span(verb, buffer, named, &chars, span);
             if verb == 'c' {
-                self.mode = Mode::Insert;
+                break;
+            }
+        }
+        outcome
+    }
+
+    /// The words a verb takes, between two boundaries already known. A
+    /// motion hands us the caret and its end; a text object hands us the
+    /// whole span, neither end depending on which way the caret faced.
+    fn take_span(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        chars: &[char],
+        (from, to): (usize, usize),
+    ) -> Outcome {
+        if from == to {
+            return Outcome::Ignored;
+        }
+        let text = match verb {
+            'y' => chars[from..to].iter().collect::<String>(),
+            _ => buffer.cut(from, to),
+        };
+        if verb == 'y' {
+            buffer.clear_mark();
+        }
+        buffer.set_caret(from);
+        self.registers.insert(
+            named.unwrap_or(UNNAMED),
+            Register::Words {
+                text,
+                linewise: false,
+            },
+        );
+        if verb == 'c' {
+            self.mode = Mode::Insert;
+        }
+        Outcome::Handled
+    }
+
+    /// `i` and `a` after a verb: `iw`/`aw` take the word under the caret
+    /// with or without a blank around it; a paired object (`"`, `'`, `(`,
+    /// `[`, `{`) takes what is inside the pair or the pair as well. A count
+    /// repeats the object, so `d2aw` takes two words and their blanks.
+    fn take_object(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+        inner: bool,
+        object: char,
+    ) -> Outcome {
+        let pairs = [('"', '"'), ('\'', '\''), ('(', ')'), ('[', ']'), ('{', '}')];
+        let pair = pairs.iter().find(|(open, _)| *open == object);
+        if object != 'w' && pair.is_none() {
+            return Outcome::Ignored;
+        }
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let caret = buffer.caret();
+            let span = if object == 'w' {
+                word_span(&chars, caret, inner)
+            } else {
+                let (open, close) = pair.expect("a paired object");
+                paired_span(&chars, caret, *open, *close, inner)
+            };
+            let Some(span) = span else {
+                break;
+            };
+            outcome = self.take_span(verb, buffer, named, &chars, span);
+            if matches!(outcome, Outcome::Ignored) || verb == 'c' {
                 break;
             }
         }
@@ -1450,6 +1528,68 @@ impl Motion {
     }
 }
 
+/// A paired object: the nearest `open` before the caret, and the matching
+/// `close` after it. For a symmetric pair (a quote) standing on the symbol
+/// counts as the left edge. `i` takes what is between, `a` the symbols too.
+fn paired_span(
+    chars: &[char],
+    caret: usize,
+    open: char,
+    close: char,
+    inner: bool,
+) -> Option<(usize, usize)> {
+    let len = chars.len();
+    let at = caret.min(len);
+    let symmetric = open == close;
+    let left = if symmetric && at < len && chars[at] == open {
+        at
+    } else {
+        (0..=at).rev().find(|&i| i < len && chars[i] == open)?
+    };
+    let right = (left + 1..len).find(|&i| chars[i] == close)?;
+    Some(if inner { (left + 1, right) } else { (left, right + 1) })
+}
+
+/// The word under the caret. `iw` is just that run of characters. `aw`
+/// takes one blank with it: the one after when there is one, otherwise the
+/// one before. On a blank the object is that run of blanks, which is what
+/// vim's `iw` does too.
+fn word_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)> {
+    let len = chars.len();
+    let at = caret.min(len);
+    if at >= len {
+        return None;
+    }
+    let kind = class(chars[at]);
+    let mut from = at;
+    let mut to = at;
+    while from > 0 && class(chars[from - 1]) == kind {
+        from -= 1;
+    }
+    while to < len && class(chars[to]) == kind {
+        to += 1;
+    }
+    if inner || kind == 0 {
+        return Some((from, to));
+    }
+    // `aw` on a word: prefer the blank after it.
+    if to < len && chars[to].is_whitespace() {
+        let mut end = to;
+        while end < len && chars[end].is_whitespace() {
+            end += 1;
+        }
+        Some((from, end))
+    } else if from > 0 && chars[from - 1].is_whitespace() {
+        let mut start = from;
+        while start > 0 && chars[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        Some((start, to))
+    } else {
+        Some((from, to))
+    }
+}
+
 /// Which of vim's three kinds a character belongs to: blank, word, or other.
 fn class(c: char) -> u8 {
     if c.is_whitespace() {
@@ -1562,6 +1702,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("n|N", "find the query again, going the other way with N"),
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
+        (
+            "i|a + w|\"|'|(|[|{",
+            "the word or the pair under the caret, inside or with it",
+        ),
         ("J", "join the next line onto this one"),
         ("r{char}", "replace the character under the caret"),
         ("~", "turn the character's case over"),

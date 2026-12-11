@@ -658,3 +658,117 @@ fn given_a_mark_set_with_m_when_the_line_mark_is_called_then_the_caret_returns_t
     press(&mut vim, &mut buffer, Key::ch('a'));
     assert_eq!(buffer.caret(), 8, "the line mark went to the line's start");
 }
+
+#[rstest]
+fn given_no_change_when_dot_arrives_then_nothing_happens() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('.')),
+        Outcome::Ignored,
+        "there is no change to repeat yet"
+    );
+    assert_eq!(buffer.text(), "one two");
+}
+
+#[rstest]
+fn given_a_change_when_dot_arrives_then_the_change_repeats() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('c'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    keys(&mut vim, &mut buffer, "X");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), "X two three");
+    assert_eq!(vim.mode(), Mode::Normal, "the change left insert mode");
+
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('.')),
+        Outcome::Handled,
+        "dot repeated the change"
+    );
+    assert_eq!(buffer.text(), "X X three");
+    assert_eq!(vim.mode(), Mode::Normal, "the replay left insert mode too");
+}
+
+#[rstest]
+fn given_a_line_kill_when_dot_arrives_then_another_line_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("first\nsecond\nthird");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    assert_eq!(buffer.text(), "second\nthird");
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    assert_eq!(buffer.text(), "third");
+}
+
+#[rstest]
+fn given_a_change_when_a_motion_then_dot_arrives_then_the_change_repeats() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('x'));
+    assert_eq!(buffer.text(), "ne two three");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 3, "the motion moved to the next word");
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    assert_eq!(buffer.text(), "ne wo three", "dot did the same kill again");
+}
+
+#[rstest]
+fn given_a_change_when_dot_repeats_twice_then_dot_is_not_a_new_change() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("aa bb cc dd");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('c'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    keys(&mut vim, &mut buffer, "X");
+    press(&mut vim, &mut buffer, Key::escape());
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    assert_eq!(buffer.text(), "X X cc dd");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    assert_eq!(buffer.text(), "X X X dd", "dot still repeated the first change");
+}
+
+#[rstest]
+fn given_a_counted_change_when_dot_has_a_count_then_the_new_count_wins() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two three four five");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    for key in ['2', 'd', 'w'] {
+        press(&mut vim, &mut buffer, Key::ch(key));
+    }
+    assert_eq!(buffer.text(), "three four five");
+    press(&mut vim, &mut buffer, Key::ch('2'));
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    assert_eq!(buffer.text(), "five", "the two overrode the change's own two");
+}
+
+#[rstest]
+fn given_a_change_being_recorded_when_dot_replays_then_the_replayed_keys_are_not_recorded() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("abc def");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('q'));
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    press(&mut vim, &mut buffer, Key::ch('x'));
+    press(&mut vim, &mut buffer, Key::ch('.'));
+    press(&mut vim, &mut buffer, Key::ch('q'));
+    assert_eq!(
+        vim.registers().get(&'a').and_then(Register::keys),
+        Some(&[Key::ch('x'), Key::ch('.')][..]),
+        "the macro holds the dot key, not the change dot replayed"
+    );
+}

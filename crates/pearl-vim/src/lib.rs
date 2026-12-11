@@ -1,9 +1,9 @@
 //! vim --- Normal, Insert and Visual, and the verbs a paragraph is written
 //! with, as a state machine.
 //!
-//! Not the whole of Vim: no text objects, no `.`. What is here is
+//! Not the whole of Vim: no text objects. What is here is
 //! the shape -- a mode decides what a key means, an operator takes a target,
-//! a count repeats it, `u` takes back the last line -- because that shape is
+//! a count repeats it, `.` does the last change again -- because that shape is
 //! what a person's hands remember.
 //!
 //! `q{register}` records the keys that follow into a register and
@@ -139,6 +139,15 @@ pub struct Vim {
     /// Where `m{a-z}` left the caret, and the last find for `;` and `,`.
     marks: BTreeMap<char, usize>,
     last_find: Option<(char, bool, bool)>,
+    /// The keys of the last change, which `.` plays back. A change is what
+    /// wrote to the buffer, not a motion, a host command, or `.` itself.
+    last_change: Vec<Key>,
+    /// The keys of the change being made: digits waiting for a verb, a prefix
+    /// waiting for its target, or an insert session waiting for its escape.
+    change: Vec<Key>,
+    /// Whether `.` is playing a change back, so a replay is not itself a
+    /// change and its keys are not written into a macro being recorded.
+    repeating: bool,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
     /// which no verb of this editor's wrote. It is mirrored into the unnamed
     /// register whenever it changes.
@@ -167,6 +176,9 @@ impl Vim {
             count: 0,
             marks: BTreeMap::new(),
             last_find: None,
+            last_change: Vec::new(),
+            change: Vec::new(),
+            repeating: false,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -190,6 +202,9 @@ impl Vim {
             count: 0,
             marks: BTreeMap::new(),
             last_find: None,
+            last_change: Vec::new(),
+            change: Vec::new(),
+            repeating: false,
             ring: String::new(),
             cursor: None,
             line_anchor: None,
@@ -224,7 +239,83 @@ impl Vim {
         }
     }
 
+    /// Answer one key. The wrapper watches what the key did to the buffer so
+    /// `.` can play back the last change; keys arriving from a replay answer
+    /// through `handle_one` below and never become a change of their own.
     pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        if self.repeating || self.depth > 0 {
+            return self.handle_one(key, buffer, map);
+        }
+        // A `.` in Normal manages `last_change` itself; in Insert it is a
+        // full stop like any other letter.
+        if self.mode == Mode::Normal
+            && !key.ctrl
+            && !key.alt
+            && key.code == Code::Char('.')
+        {
+            return self.handle_one(key, buffer, map);
+        }
+        let before = buffer.text().to_string();
+        let from_insert = self.mode == Mode::Insert;
+        let outcome = self.handle_one(key, buffer, map);
+        self.track(key, &before, from_insert, buffer, map, &outcome);
+        outcome
+    }
+
+    /// Decide whether a key belongs to the change being typed and commit the
+    /// change when it is finished: a completed command in Normal, or the
+    /// escape that leaves Insert. A motion, a host command, an undo and a
+    /// stray find leave the last change alone.
+    fn track(
+        &mut self,
+        key: Key,
+        before: &str,
+        from_insert: bool,
+        buffer: &Buffer,
+        map: &KeyMap,
+        outcome: &Outcome,
+    ) {
+        if matches!(outcome, Outcome::Host(_))
+            || matches!(map.on(key), Some(Command::Undo | Command::Redo))
+        {
+            self.change.clear();
+            return;
+        }
+        self.change.push(key);
+        if from_insert {
+            if self.mode == Mode::Normal {
+                // The escape that leaves Insert finishes the change only
+                // when something was written; a bare escape changes nothing.
+                if self.change.len() > 1 {
+                    self.commit();
+                } else {
+                    self.change.clear();
+                }
+            }
+            return;
+        }
+        if self.mode == Mode::Insert {
+            return;
+        }
+        // A number or a prefix is only the beginning of a command.
+        if self.pending.is_some() || self.count > 0 {
+            return;
+        }
+        if buffer.text() != before {
+            self.commit();
+        } else {
+            self.change.clear();
+        }
+    }
+
+    /// Keep the keys just tracked as the change `.` will repeat.
+    fn commit(&mut self) {
+        if !self.change.is_empty() {
+            self.last_change = std::mem::take(&mut self.change);
+        }
+    }
+
+    fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         // The `q` that stops a recording is not part of it, and neither is
         // anything typed while a sequence is half-done: those keys are
         // recorded below, in the order they were pressed.
@@ -237,8 +328,12 @@ impl Vim {
         {
             return self.stop_recording();
         }
-        if let Some((_, keys)) = self.recording.as_mut() {
-            keys.push(key);
+        // A replay is not a key the hand pressed: it must not be written into
+        // a macro that is being recorded at the same time.
+        if !self.repeating {
+            if let Some((_, keys)) = self.recording.as_mut() {
+                keys.push(key);
+            }
         }
         if let Some(pending) = self.pending.take() {
             return self.resume(pending, key, buffer, map);
@@ -249,7 +344,7 @@ impl Vim {
                 return Outcome::Handled;
             }
             if let Some(command) = map.on(key) {
-                return self.run(command, buffer, None, map);
+                return self.run(command, buffer, None);
             }
             return match key.code {
                 Code::Char(c) if !key.ctrl && !key.alt => {
@@ -327,6 +422,40 @@ impl Vim {
         outcome
     }
 
+    /// `.`: play back the keys of the last change. A count typed before the
+    /// dot takes the place of the one the change was made with, so `2.` after
+    /// `3dw` deletes two words and not six. The replay goes through the same
+    /// door a hand does, and is marked so its keys are not a new change.
+    fn repeat_change(&mut self, buffer: &mut Buffer) -> Outcome {
+        if self.last_change.is_empty() {
+            return Outcome::Ignored;
+        }
+        let override_count = if self.count > 0 {
+            Some(self.take_count())
+        } else {
+            self.count = 0;
+            None
+        };
+        let mut keys = self.last_change.clone();
+        if override_count.is_some() {
+            // The count sits at the front of the keys the change recorded.
+            // Drop it so the new one is the only number the replay sees.
+            while matches!(
+                keys.first().map(|key| key.code),
+                Some(Code::Char('0'..='9'))
+            ) {
+                keys.remove(0);
+            }
+        }
+        self.repeating = true;
+        if let Some(count) = override_count {
+            self.count = count;
+        }
+        let outcome = self.replay(&keys, buffer);
+        self.repeating = false;
+        outcome
+    }
+
     /// The key that completes what `"` or a two-key verb started.
     fn resume(&mut self, pending: Pending, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         match pending {
@@ -373,7 +502,7 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Play => match key.code {
-                Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer, map),
+                Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer),
                 _ => Outcome::Ignored,
             },
         }
@@ -396,11 +525,11 @@ impl Vim {
     }
 
     /// `@a`: play a register. `@@` plays the one played last.
-    fn play(&mut self, name: char, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+    fn play(&mut self, name: char, buffer: &mut Buffer) -> Outcome {
         let times = self.take_count();
         let mut outcome = Outcome::Ignored;
         for _ in 0..times {
-            outcome = self.play_once(name, buffer, map);
+            outcome = self.play_once(name, buffer);
             if matches!(outcome, Outcome::Host(_)) || matches!(outcome, Outcome::Ignored) {
                 break;
             }
@@ -408,7 +537,7 @@ impl Vim {
         outcome
     }
 
-    fn play_once(&mut self, name: char, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+    fn play_once(&mut self, name: char, buffer: &mut Buffer) -> Outcome {
         let name = if name == '@' {
             match self.last_played {
                 Some(last) => last,
@@ -421,20 +550,23 @@ impl Vim {
             return Outcome::Ignored;
         };
         self.last_played = Some(name);
-        self.replay(&keys, buffer, map)
+        self.replay(&keys, buffer)
     }
 
     /// Feed recorded keys back through the door they came in by. A command
     /// meant for the host ends the replay: a macro that submits a task is a
     /// task nobody asked for.
-    fn replay(&mut self, keys: &[Key], buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+    fn replay(&mut self, keys: &[Key], buffer: &mut Buffer) -> Outcome {
         if self.depth >= REPLAY_LIMIT {
             return Outcome::Ignored;
         }
         self.depth += 1;
         let mut outcome = Outcome::Ignored;
         for key in keys {
-            outcome = self.handle(*key, buffer, map);
+            // A key may change the mode (an insert finishes on escape), and
+            // the next key must be read in the table for the mode it is now in.
+            let current = self.map();
+            outcome = self.handle(*key, buffer, &current);
             if matches!(outcome, Outcome::Host(_)) {
                 break;
             }
@@ -516,7 +648,7 @@ impl Vim {
             return outcome;
         }
         if let Some(command) = map.on(key) {
-            let outcome = self.run(command, buffer, named, map);
+            let outcome = self.run(command, buffer, named);
             if self.mode == Mode::VisualLine
                 && !matches!(
                     command,
@@ -619,6 +751,9 @@ impl Vim {
         }
         if matches!(c, ';' | ',') {
             return Some(self.repeat_find(c == ';', buffer));
+        }
+        if c == '.' {
+            return Some(self.repeat_change(buffer));
         }
         Some(match c {
             'J' => self.join(buffer),
@@ -913,18 +1048,12 @@ impl Vim {
     /// `p` and `P`: the unnamed register's words, after the caret and before
     /// it. A linewise register opens a line, which on the last line of the
     /// buffer means a break of its own.
-    fn put(
-        &mut self,
-        before: bool,
-        named: Option<char>,
-        buffer: &mut Buffer,
-        map: &KeyMap,
-    ) -> Outcome {
+    fn put(&mut self, before: bool, named: Option<char>, buffer: &mut Buffer) -> Outcome {
         let name = named.unwrap_or(UNNAMED);
         let (text, linewise) = match self.registers.get(&name).cloned() {
             // Vim plays a macro's register when it is pasted, and so does
             // this: `"ap` and `@a` are the same thing to a hand.
-            Some(Register::Keys(_)) => return self.play(name, buffer, map),
+            Some(Register::Keys(_)) => return self.play(name, buffer),
             Some(Register::Words { text, linewise }) => (text, linewise),
             None => return Outcome::Ignored,
         };
@@ -986,17 +1115,11 @@ impl Vim {
     /// A count repeats the command. It is vim's multiplication arranged the
     /// simple way: `3x` is `x` three times, and `3dd` is `dd` three times,
     /// which is what a count before a whole-line verb means anyway.
-    fn run(
-        &mut self,
-        command: Command,
-        buffer: &mut Buffer,
-        named: Option<char>,
-        map: &KeyMap,
-    ) -> Outcome {
+    fn run(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
         let times = self.take_count();
         let mut outcome = Outcome::Ignored;
         for _ in 0..times {
-            outcome = self.run_once(command, buffer, named, map);
+            outcome = self.run_once(command, buffer, named);
             if matches!(outcome, Outcome::Host(_)) {
                 break;
             }
@@ -1004,13 +1127,7 @@ impl Vim {
         outcome
     }
 
-    fn run_once(
-        &mut self,
-        command: Command,
-        buffer: &mut Buffer,
-        named: Option<char>,
-        map: &KeyMap,
-    ) -> Outcome {
+    fn run_once(&mut self, command: Command, buffer: &mut Buffer, named: Option<char>) -> Outcome {
         match command {
             Command::Submit | Command::Leave => Outcome::Host(command),
             Command::Cancel => {
@@ -1101,8 +1218,8 @@ impl Vim {
                 self.take_character(true, buffer);
                 pearl_text::execute(command, buffer, &mut self.ring).unwrap_or(Outcome::Ignored)
             }
-            Command::Yank => self.put(false, named, buffer, map),
-            Command::PasteBefore => self.put(true, named, buffer, map),
+            Command::Yank => self.put(false, named, buffer),
+            Command::PasteBefore => self.put(true, named, buffer),
             Command::KillLine => self.take_line('d', buffer, named),
             Command::CopyLine => self.take_line('y', buffer, named),
             Command::ChangeLine => self.take_line('c', buffer, named),
@@ -1344,6 +1461,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("@{reg}|@@", "play a register, and the one played last"),
         ("v", "pick the words a motion crosses"),
         ("V", "mark whole lines"),
+        (".", "do the last change again, with a count of your own"),
         ("u", "undo"),
         ("C-r", "put back what undo took"),
         (

@@ -3,9 +3,9 @@
 Normal, Insert and Visual, and the verbs a paragraph is written with, as a
 state machine.
 
-Not the whole of Vim: no text objects, no `.`. What is here is the shape -- a
+Not the whole of Vim: no text objects. What is here is the shape -- a
 mode decides what a key means, an operator takes a target, a count repeats it,
-`u` takes back the last line -- because that shape is what a person's hands
+`.` does the last change again -- because that shape is what a person's hands
 remember.
 
 `q{register}` records keys and `@{register}` plays them; a replay stops where

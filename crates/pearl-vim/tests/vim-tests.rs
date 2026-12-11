@@ -2,7 +2,7 @@
 //! operators take the line or the marked words.
 
 use pearl_text::{Buffer, Code, Command, Key, Outcome};
-use pearl_vim::{Mode, Register, Vim};
+use pearl_vim::{Mode, Register, SelectionShape, Vim};
 use rstest::rstest;
 
 fn press(vim: &mut Vim, buffer: &mut Buffer, key: Key) -> Outcome {
@@ -1420,4 +1420,127 @@ fn given_a_filled_register_when_a_case_change_runs_then_the_register_is_untouche
         Some("one two\n"),
         "a case change is not a yank or a kill"
     );
+}
+
+#[rstest]
+fn given_normal_mode_when_ctrl_v_arrives_then_a_block_mark_begins() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    assert_eq!(vim.mode(), Mode::VisualBlock);
+    assert_eq!(buffer.mark(), Some(1));
+    assert_eq!(buffer.caret(), 1);
+}
+
+#[rstest]
+fn given_a_block_when_motions_extend_it_then_the_shape_holds_columns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('l'));
+    assert_eq!(
+        vim.selection_shape(&buffer),
+        SelectionShape::Block {
+            first_line: 0,
+            last_line: 1,
+            first_column: 1,
+            last_column: 2,
+        }
+    );
+}
+
+#[rstest]
+fn given_a_block_when_d_arrives_then_only_its_columns_go() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    assert_eq!(buffer.text(), "oe\nto\nthree");
+    assert_eq!(vim.mode(), Mode::Normal);
+    assert_eq!(register(&vim, '"'), Some("n\nw"));
+}
+
+#[rstest]
+fn given_a_block_when_y_arrives_then_the_columns_are_copied_without_removal() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    assert_eq!(buffer.text(), "one\ntwo\nthree");
+    assert_eq!(register(&vim, '"'), Some("n\nw"));
+    assert_eq!(buffer.selection(), None);
+}
+
+#[rstest]
+fn given_a_block_when_o_arrives_then_the_active_corner_swaps() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('l'));
+    press(&mut vim, &mut buffer, Key::ch('o'));
+    assert_eq!(buffer.mark(), Some(6));
+    assert_eq!(buffer.caret(), 1);
+}
+
+#[rstest]
+fn given_a_block_when_i_and_text_arrive_then_each_line_takes_the_text() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('I'));
+    keys(&mut vim, &mut buffer, "X");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), "oXne\ntXwo\nthree");
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_block_when_a_and_text_arrive_then_each_line_takes_it_after_the_block() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('A'));
+    keys(&mut vim, &mut buffer, "X");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), "onXe\ntwXo\nthree");
+}
+
+#[rstest]
+fn given_a_block_when_escape_then_gv_arrives_then_the_block_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "gv");
+    assert_eq!(vim.mode(), Mode::VisualBlock);
+    assert_eq!(buffer.mark(), Some(1));
+    assert_eq!(buffer.caret(), 5);
+}
+
+#[rstest]
+fn given_a_block_when_the_case_verb_arrives_then_only_its_columns_turn() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('l'));
+    keys(&mut vim, &mut buffer, "gU");
+    assert_eq!(buffer.text(), "ONe\nTWo\nthree");
+    assert_eq!(vim.mode(), Mode::Normal);
 }

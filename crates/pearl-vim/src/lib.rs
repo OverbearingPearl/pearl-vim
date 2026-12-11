@@ -4,7 +4,9 @@
 //! Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the
 //! common pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`);
 //! tags are not here. `%` hops to the other half of a pair, `*`/`#` search
-//! the word under the caret, and `>>`/`<<` indent whole lines. `:s/old/new`
+//! the word under the caret, and `>>`/`<<` indent whole lines. `C-v` marks a
+//! rectangle, which a verb takes a column at a time and which `I`/`A` write
+//! on every line. `:s/old/new`
 //! replaces every match on the current line, `:%s/old/new` in the whole
 //! draft. What is here is the shape -- a mode decides what a key means, an
 //! operator takes a target, a count repeats it, `.` does the last change
@@ -56,6 +58,25 @@ pub enum Mode {
     Visual,
     /// Whole lines from the anchor's line to the caret's (`V`), break and all.
     VisualLine,
+    /// A rectangle from the anchor's line and column to the caret's (`C-v`).
+    VisualBlock,
+}
+
+/// What the surface may draw for a live selection. A block carries rows and
+/// columns instead of one span: the editor owns the shape, the host only
+/// reads it and paints the lines it covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SelectionShape {
+    None,
+    Characters { from: usize, to: usize },
+    Lines { from: usize, to: usize },
+    Block {
+        first_line: usize,
+        last_line: usize,
+        first_column: usize,
+        last_column: usize,
+    },
 }
 
 /// What `gv` brings back: both ends of the last selection and whether the
@@ -66,6 +87,7 @@ pub enum Mode {
 enum LastVisual {
     Characters { anchor: usize, caret: usize },
     Lines { anchor: usize, caret: usize },
+    Block { anchor: usize, caret: usize },
 }
 
 /// What one register holds.
@@ -133,6 +155,9 @@ enum Pending {
     /// says whether the surroundings (a space after a word, the quotes
     /// around a word) are left out.
     Object { verb: char, named: Option<char>, inner: bool },
+    /// `I` or `A` over a block: the characters to write on every line, and
+    /// the place on each line where the next one goes.
+    BlockInsert { positions: Vec<usize> },
     /// `r`'s letter: the key after it is the character to write.
     Replace,
     /// `@`, waiting for the register to play.
@@ -233,6 +258,33 @@ impl Vim {
         self.mode
     }
 
+    /// The selection a host should draw. A block is rows and columns, not a
+    /// single character range, so a host that only knows one range must not
+    /// try to paint a rectangle from [`Vim::selection`]-style answers.
+    pub fn selection_shape(&self, buffer: &Buffer) -> SelectionShape {
+        match self.mode {
+            Mode::VisualBlock => block_geometry(buffer).map_or(SelectionShape::None, |g| {
+                SelectionShape::Block {
+                    first_line: g.0,
+                    last_line: g.1,
+                    first_column: g.2,
+                    last_column: g.3,
+                }
+            }),
+            Mode::VisualLine => self
+                .marked_lines(buffer)
+                .map_or(SelectionShape::None, |(from, to)| SelectionShape::Lines {
+                    from,
+                    to,
+                }),
+            Mode::Visual => match buffer.selection() {
+                Some((from, to)) => SelectionShape::Characters { from, to },
+                None => SelectionShape::None,
+            },
+            _ => SelectionShape::None,
+        }
+    }
+
     /// Start in a mode, for a host that keeps a draft between screens and
     /// comes back to it where it was left.
     pub fn starting_in(mode: Mode) -> Self {
@@ -296,7 +348,7 @@ impl Vim {
     pub fn map(&self) -> KeyMap {
         match self.mode {
             Mode::Insert => insert(),
-            Mode::Normal | Mode::Visual | Mode::VisualLine => normal(),
+            Mode::Normal | Mode::Visual | Mode::VisualLine | Mode::VisualBlock => normal(),
         }
     }
 
@@ -694,6 +746,26 @@ impl Vim {
     /// The key that completes what `"` or a two-key verb started.
     fn resume(&mut self, pending: Pending, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         match pending {
+            Pending::BlockInsert { mut positions } => match key.code {
+                Code::Escape => {
+                    self.mode = Mode::Normal;
+                    Outcome::Handled
+                }
+                Code::Char(c) if !key.ctrl && !key.alt => {
+                    let piece = c.to_string();
+                    for at in &mut positions {
+                        buffer.set_caret(*at);
+                        buffer.insert(&piece);
+                        *at += 1;
+                    }
+                    self.pending = Some(Pending::BlockInsert { positions });
+                    Outcome::Handled
+                }
+                _ => {
+                    self.pending = Some(Pending::BlockInsert { positions });
+                    Outcome::Ignored
+                }
+            },
             Pending::Prefix { key: prefix, named } => self.finish(prefix, named, key, buffer),
             Pending::Object { verb, named, inner } => match key.code {
                 Code::Char(object) if !key.ctrl && !key.alt => {
@@ -842,6 +914,11 @@ impl Vim {
         map: &KeyMap,
         named: Option<char>,
     ) -> Outcome {
+        // `C-v` is vim's block mark. It is caught before the table because
+        // the buffer's key map has no name for a rectangle.
+        if key.ctrl && !key.alt && key.code == Code::Char('v') {
+            return self.toggle_block(buffer);
+        }
         if !key.ctrl && !key.alt {
             if let Code::Char(':') = key.code {
                 self.pending = Some(Pending::Ex(String::new()));
@@ -887,6 +964,9 @@ impl Vim {
                 return Outcome::Handled;
             }
             if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y' | '>' | '<')) = key.code {
+                if self.mode == Mode::VisualBlock && matches!(prefix, 'd' | 'c' | 'y') {
+                    return self.take_block(prefix, buffer, named);
+                }
                 if matches!(prefix, 'd' | 'c' | 'y') && self.mode != Mode::Normal {
                     return self.take_line(prefix, buffer, named);
                 }
@@ -953,6 +1033,14 @@ impl Vim {
                     self.last_visual = Some(LastVisual::Lines { anchor, caret });
                 }
             }
+            Mode::VisualBlock => {
+                if let Some(anchor) = buffer.mark() {
+                    self.last_visual = Some(LastVisual::Block {
+                        anchor,
+                        caret: buffer.caret(),
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -978,6 +1066,140 @@ impl Vim {
                 self.line_anchor = Some(anchor);
                 self.mark_lines(buffer);
             }
+            LastVisual::Block { anchor, caret } => {
+                self.mode = Mode::VisualBlock;
+                // The caret comes first: setting it drops a mark, and the
+                // block's anchor is planted after it.
+                buffer.set_caret(caret);
+                buffer.set_mark(anchor);
+            }
+        }
+        Outcome::Handled
+    }
+
+    /// `C-v`: mark a rectangle from the caret, or leave block mode when one
+    /// is already live. The anchor is a character the same way `v` anchors
+    /// one; only the shape a host draws and a verb takes is different.
+    fn toggle_block(&mut self, buffer: &mut Buffer) -> Outcome {
+        if self.mode == Mode::VisualBlock {
+            buffer.clear_mark();
+            self.mode = Mode::Normal;
+            return Outcome::Handled;
+        }
+        if self.mode == Mode::Insert {
+            return Outcome::Ignored;
+        }
+        self.mode = Mode::VisualBlock;
+        let caret = buffer.caret();
+        buffer.set_mark(caret);
+        Outcome::Handled
+    }
+
+    /// `o` in a block: the anchor and the active corner trade places, so a
+    /// motion runs from the other end of the rectangle.
+    fn swap_block_corner(&mut self, buffer: &mut Buffer) -> Outcome {
+        let Some(anchor) = buffer.mark() else {
+            return Outcome::Ignored;
+        };
+        let caret = buffer.caret();
+        buffer.set_caret(anchor);
+        buffer.set_mark(caret);
+        Outcome::Handled
+    }
+
+    /// `I` or `A` over a block: collect the words to write, then put the same
+    /// string before or after the block on every line when escape arrives.
+    fn begin_block_insert(&mut self, which: char, buffer: &mut Buffer) -> Outcome {
+        let Some((_, _, first, last)) = block_geometry(buffer) else {
+            return Outcome::Ignored;
+        };
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let (first_line, last_line, _, _) = block_geometry(buffer).expect("a block was measured");
+        let mut positions = Vec::new();
+        for line in (first_line..=last_line).rev() {
+            let Some((start, end)) = line_bounds(&chars, line) else {
+                continue;
+            };
+            let column = if which == 'I' { first } else { last + 1 };
+            positions.push((start + column).min(end));
+        }
+        if positions.is_empty() {
+            return Outcome::Ignored;
+        }
+        buffer.clear_mark();
+        self.mode = Mode::Insert;
+        self.pending = Some(Pending::BlockInsert { positions });
+        Outcome::Handled
+    }
+
+    /// `d`, `c`, `y` and the case verbs over a rectangle. Columns are taken
+    /// from the smallest to the largest one the block covers; lines shorter
+    /// than the block simply have nothing to take. The register holds the
+    /// rows in draft order, separated by breaks, as a block does.
+    fn take_block(
+        &mut self,
+        verb: char,
+        buffer: &mut Buffer,
+        named: Option<char>,
+    ) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let Some((first_line, last_line, first_col, last_col)) = block_geometry(buffer) else {
+            return Outcome::Ignored;
+        };
+        let mut rows: Vec<String> = Vec::new();
+        let mut caret = None;
+        if matches!(verb, 'U' | 'u' | '~') {
+            for line in (first_line..=last_line).rev() {
+                // A case change may change a character's width, so the span
+                // for each line is measured again from what is there now.
+                let chars: Vec<char> = buffer.text().chars().collect();
+                let Some((start, end)) = line_bounds(&chars, line) else {
+                    continue;
+                };
+                let from = (start + first_col).min(end);
+                let to = (start + last_col + 1).min(end);
+                if from >= to {
+                    continue;
+                }
+                caret = Some(from);
+                turn_case_span(buffer, &chars, from, to, verb);
+            }
+        } else {
+            for line in (first_line..=last_line).rev() {
+                let Some((start, end)) = line_bounds(&chars, line) else {
+                    continue;
+                };
+                let from = (start + first_col).min(end);
+                let to = (start + last_col + 1).min(end);
+                if from >= to {
+                    continue;
+                }
+                caret = Some(from);
+                let piece = if verb == 'y' {
+                    chars[from..to].iter().collect::<String>()
+                } else {
+                    buffer.cut(from, to)
+                };
+                rows.push(piece);
+            }
+        }
+        rows.reverse();
+        if !matches!(verb, 'U' | 'u' | '~') {
+            self.registers.insert(
+                named.unwrap_or(UNNAMED),
+                Register::Words {
+                    text: rows.join("\n"),
+                    linewise: false,
+                },
+            );
+        }
+        self.mode = if verb == 'c' {
+            Mode::Insert
+        } else {
+            Mode::Normal
+        };
+        if let Some(at) = caret {
+            buffer.set_caret(at);
         }
         Outcome::Handled
     }
@@ -1012,7 +1234,9 @@ impl Vim {
             ('g', Code::Char(c @ ('U' | 'u' | '~'))) => {
                 // In visual mode `gU` needs no third key: the mark is the
                 // target. Otherwise wait for the motion or object to take.
-                if self.mode != Mode::Normal {
+                if self.mode == Mode::VisualBlock {
+                    self.take_block(c, buffer, named)
+                } else if self.mode != Mode::Normal {
                     self.take_line(c, buffer, named)
                 } else {
                     self.pending = Some(Pending::Prefix { key: c, named });
@@ -1065,6 +1289,13 @@ impl Vim {
         let Code::Char(c) = key.code else {
             return None;
         };
+        if self.mode == Mode::VisualBlock {
+            match c {
+                'I' | 'A' => return Some(self.begin_block_insert(c, buffer)),
+                'o' => return Some(self.swap_block_corner(buffer)),
+                _ => {}
+            }
+        }
         if c == '%' {
             return Some(self.jump_pair(buffer));
         }
@@ -1754,6 +1985,10 @@ impl Vim {
                         }
                         self.line_anchor = None;
                     }
+                    Mode::VisualBlock => {
+                        // A block keeps both corners; only its kind changes.
+                        self.mode = Mode::Visual;
+                    }
                     _ => {
                         buffer.toggle_mark();
                         self.mode = Mode::Visual;
@@ -1766,6 +2001,12 @@ impl Vim {
                     buffer.clear_mark();
                     self.mode = Mode::Normal;
                     self.leave_lines();
+                } else if self.mode == Mode::VisualBlock {
+                    let caret = buffer.caret();
+                    self.mode = Mode::VisualLine;
+                    self.cursor = Some(caret);
+                    self.line_anchor = Some(buffer.line_range(caret).0);
+                    self.mark_lines(buffer);
                 } else {
                     self.mode = Mode::VisualLine;
                     self.cursor = Some(buffer.caret());
@@ -1987,6 +2228,54 @@ fn word_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)
     } else {
         Some((from, to))
     }
+}
+
+/// Where an absolute character index sits as a line and a column. Both are
+/// zero-based, and a break belongs to the line it ends.
+fn line_column(chars: &[char], at: usize) -> (usize, usize) {
+    let at = at.min(chars.len());
+    let line = chars[..at].iter().filter(|&&c| c == '\n').count();
+    let start = chars[..at]
+        .iter()
+        .rposition(|&c| c == '\n')
+        .map_or(0, |i| i + 1);
+    (line, at - start)
+}
+
+/// The character bounds of line `line`, with its break excluded.
+fn line_bounds(chars: &[char], line: usize) -> Option<(usize, usize)> {
+    let mut start = 0;
+    let mut current = 0;
+    for (i, &c) in chars.iter().enumerate() {
+        if current == line {
+            let end = chars[i..]
+                .iter()
+                .position(|&c| c == '\n')
+                .map_or(chars.len(), |at| i + at);
+            return Some((start, end));
+        }
+        if c == '\n' {
+            current += 1;
+            start = i + 1;
+        }
+    }
+    (current == line).then_some((start, chars.len()))
+}
+
+/// The rows and columns a block covers, in ascending order. Character
+/// columns are inclusive, the same way vim counts a visual block's width.
+fn block_geometry(buffer: &Buffer) -> Option<(usize, usize, usize, usize)> {
+    let anchor = buffer.mark()?;
+    let caret = buffer.caret();
+    let chars: Vec<char> = buffer.text().chars().collect();
+    let (anchor_line, anchor_col) = line_column(&chars, anchor);
+    let (caret_line, caret_col) = line_column(&chars, caret);
+    Some((
+        anchor_line.min(caret_line),
+        anchor_line.max(caret_line),
+        anchor_col.min(caret_col),
+        anchor_col.max(caret_col),
+    ))
 }
 
 /// A paragraph: the run of non-blank lines the caret sits in. `ip` takes
@@ -2231,6 +2520,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("@{reg}|@@", "play a register, and the one played last"),
         ("v", "pick the words a motion crosses"),
         ("V", "mark whole lines"),
+        (
+            "C-v",
+            "mark a rectangle; o swaps its corners, I/A write on every line",
+        ),
         ("gv", "mark the last selection again, in the same mode"),
         (
             "gU|gu|g~",

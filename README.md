@@ -37,9 +37,12 @@ editor owns the query, the host owns the screen.
 same search, forward or backward; what they set, `n` and `N` repeat. `>>` and
 `<<` indent or outdent whole lines, taking a count of lines or every line a
 mark touches. Neither needs more of the host than the keys it already sends.
-`v` and `V` mark characters and whole lines; `gv` marks the last selection
-again, keeping both ends and whether it was line-wise, so an escape or an
-operator that consumed the mark does not make the hand select it twice.
+`v` and `V` mark characters and whole lines; `C-v` marks a rectangle of rows
+and columns, `o` trades its corners, and `I`/`A` write the same words before
+or after the block on every line. `d`, `y`, `c` and the case verbs take only
+the marked columns. `gv` marks the last selection again, keeping both ends
+and whether it was characters, lines or a block, so an escape or an operator
+that consumed the mark does not make the hand select it twice.
 `gU`, `gu` and `g~` change case over a motion, a text object, a whole line
 (`gUU`) or the current mark. They rewrite the span without killing it: no
 register is touched and no insert begins.

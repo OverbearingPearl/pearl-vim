@@ -110,9 +110,15 @@ enum LastVisual {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Register {
-    /// Words a verb took, and whether they came from whole lines: `p` after
-    /// `yy` opens a line of its own, and `p` after a marked run does not.
-    Words { text: String, linewise: bool },
+    /// Words a verb took, whether they came from whole lines, and whether
+    /// they are the columns of a block: `p` after `yy` opens a line, `p`
+    /// after `yw` writes at the caret, and `p` after `C-v y` writes the
+    /// columns back one row at a time.
+    Words {
+        text: String,
+        linewise: bool,
+        block: bool,
+    },
     /// Keys a macro recorded (`q{register}`), played by `@{register}` and by
     /// a paste from the same register.
     Keys(Vec<Key>),
@@ -140,6 +146,15 @@ impl Register {
     pub fn linewise(&self) -> bool {
         match self {
             Register::Words { linewise, .. } => *linewise,
+            Register::Keys(_) => false,
+        }
+    }
+
+    /// Whether the words are a block's columns, to be put back one row at a
+    /// time rather than as one run of text.
+    pub fn block(&self) -> bool {
+        match self {
+            Register::Words { block, .. } => *block,
             Register::Keys(_) => false,
         }
     }

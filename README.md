@@ -43,6 +43,10 @@ or after the block on every line. `d`, `y`, `c` and the case verbs take only
 the marked columns. `gv` marks the last selection again, keeping both ends
 and whether it was characters, lines or a block, so an escape or an operator
 that consumed the mark does not make the hand select it twice.
+A block `y` keeps its columns in the register with breaks between the rows;
+`p` puts them back one row at a time from the caret's column, and leaves rows
+past the end of the draft alone. A word or a line register still pastes as
+one run of text.
 `gU`, `gu` and `g~` change case over a motion, a text object, a whole line
 (`gUU`) or the current mark. They rewrite the span without killing it: no
 register is touched and no insert begins.

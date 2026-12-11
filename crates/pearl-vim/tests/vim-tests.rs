@@ -1544,3 +1544,39 @@ fn given_a_block_when_the_case_verb_arrives_then_only_its_columns_turn() {
     assert_eq!(buffer.text(), "ONe\nTWo\nthree");
     assert_eq!(vim.mode(), Mode::Normal);
 }
+
+#[rstest]
+fn given_a_yanked_block_when_p_arrives_then_its_columns_land_at_the_caret() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    // Paste the two columns starting at the second line's first column.
+    buffer.set_caret(4); // 't' of two, column 0
+    press(&mut vim, &mut buffer, Key::ch('p'));
+    assert_eq!(buffer.text(), "one\notwo\ntthree");
+}
+
+#[rstest]
+fn given_a_yanked_block_when_p_arrives_then_the_register_still_holds_the_columns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('p'));
+    assert_eq!(register(&vim, '"'), Some("o\nt"), "paste does not eat the register");
+}
+
+#[rstest]
+fn given_an_empty_register_when_p_arrives_then_nothing_happens() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo");
+    buffer.set_caret(0);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('p')), Outcome::Ignored);
+    assert_eq!(buffer.text(), "one\ntwo");
+}

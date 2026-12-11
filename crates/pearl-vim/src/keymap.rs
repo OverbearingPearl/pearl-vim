@@ -106,7 +106,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("gg|G", "the start and the end of the draft"),
         ("x|X", "erase under and before the caret"),
         ("dd|cc|yy", "take, change and copy the line"),
-        ("p|P", "put words back after and before the caret"),
+        ("p|P", "put words back after and before the caret, or a yanked block in columns"),
         ("\"a-z", "copy into a register, and paste from it again"),
         ("q{reg}", "record the keys that follow into a register"),
         ("@{reg}|@@", "play a register, and the one played last"),

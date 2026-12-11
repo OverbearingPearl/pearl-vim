@@ -610,6 +610,7 @@ impl Vim {
                         Register::Words {
                             text: self.ring.clone(),
                             linewise: false,
+                            block: false,
                         },
                     );
                 }

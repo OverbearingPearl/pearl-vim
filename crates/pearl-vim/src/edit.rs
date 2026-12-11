@@ -90,6 +90,7 @@ impl Vim {
                 Register::Words {
                     text,
                     linewise: false,
+                    block: false,
                 },
             );
         }
@@ -245,6 +246,7 @@ impl Vim {
                 Register::Words {
                     text,
                     linewise: false,
+                    block: false,
                 },
             );
         }
@@ -309,6 +311,7 @@ impl Vim {
             Register::Words {
                 text,
                 linewise: false,
+                block: false,
             },
         );
         if verb == 'c' {
@@ -461,7 +464,11 @@ impl Vim {
         }
         self.registers.insert(
             named.unwrap_or(UNNAMED),
-            Register::Words { text, linewise },
+            Register::Words {
+                text,
+                linewise,
+                block: false,
+            },
         );
         Outcome::Handled
     }
@@ -486,6 +493,7 @@ impl Vim {
                 Register::Words {
                     text,
                     linewise: false,
+                    block: false,
                 },
             );
         }
@@ -495,15 +503,22 @@ impl Vim {
     /// buffer means a break of its own.
     pub(crate) fn put(&mut self, before: bool, named: Option<char>, buffer: &mut Buffer) -> Outcome {
         let name = named.unwrap_or(UNNAMED);
-        let (text, linewise) = match self.registers.get(&name).cloned() {
+        let (text, linewise, block) = match self.registers.get(&name).cloned() {
             // Vim plays a macro's register when it is pasted, and so does
             // this: `"ap` and `@a` are the same thing to a hand.
             Some(Register::Keys(_)) => return self.play(name, buffer),
-            Some(Register::Words { text, linewise }) => (text, linewise),
+            Some(Register::Words {
+                text,
+                linewise,
+                block,
+            }) => (text, linewise, block),
             None => return Outcome::Ignored,
         };
         if text.is_empty() {
             return Outcome::Ignored;
+        }
+        if block {
+            return self.put_block(&text, before, buffer);
         }
         if linewise {
             let (from, to) = buffer.line_range(buffer.caret());
@@ -522,6 +537,38 @@ impl Vim {
             buffer.insert(&text);
         }
         self.leave_lines();
+        Outcome::Handled
+    }
+    /// Put a yanked block back: each stored row lands on its own line, at the
+    /// caret's column. A yank joined the columns with breaks, so splitting
+    /// the register text gives the rows in draft order. Lines past the end
+    /// of the draft are left alone rather than grown.
+    pub(crate) fn put_block(&mut self, text: &str, before: bool, buffer: &mut Buffer) -> Outcome {
+        let rows: Vec<&str> = text.split('\n').collect();
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let (first_line, first_col) = line_column(&chars, buffer.caret());
+        // `P` writes one column earlier where there is room, without moving
+        // before the start of a line.
+        let column = if before { first_col.saturating_sub(1) } else { first_col };
+        let targets: Vec<(usize, &str)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, row)| {
+                let (start, end) = line_bounds(&chars, first_line + offset)?;
+                Some(((start + column).min(end), *row))
+            })
+            .collect();
+        if targets.is_empty() {
+            return Outcome::Ignored;
+        }
+        // Descending, so a write on a lower line cannot move an upper one.
+        let mut caret = buffer.caret();
+        for (at, row) in targets.into_iter().rev() {
+            buffer.set_caret(at);
+            buffer.insert(row);
+            caret = at + row.chars().count();
+        }
+        buffer.set_caret(caret);
         Outcome::Handled
     }
     /// `d`, `c`, `y` and the case verbs over a rectangle. Columns are taken
@@ -582,6 +629,7 @@ impl Vim {
                 Register::Words {
                     text: rows.join("\n"),
                     linewise: false,
+                    block: true,
                 },
             );
         }

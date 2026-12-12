@@ -2,7 +2,7 @@
 //! operators take the line or the marked words.
 
 use pearl_text::{Buffer, Code, Command, Key, Outcome};
-use pearl_vim::{Mode, Register, SelectionShape, Vim};
+use pearl_vim::{CursorShape, Mode, Register, SelectionShape, Vim};
 use rstest::rstest;
 
 fn press(vim: &mut Vim, buffer: &mut Buffer, key: Key) -> Outcome {
@@ -2203,4 +2203,57 @@ fn given_a_motion_when_gq_takes_it_then_the_words_it_covers_are_folded() {
     keys(&mut vim, &mut buffer, "gqw");
     // `w` lands on "two", so only the first word span is reflowed: no change.
     assert_eq!(buffer.text(), "one two three rest");
+}
+
+#[rstest]
+fn given_a_draft_being_typed_when_the_caret_shape_is_read_then_it_is_a_bar() {
+    let vim = Vim::typing();
+    assert_eq!(vim.mode(), Mode::Insert);
+    assert_eq!(vim.cursor_shape(), CursorShape::Bar);
+}
+
+#[rstest]
+fn given_normal_mode_when_the_caret_shape_is_read_then_it_covers_a_character() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("word");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(vim.cursor_shape(), CursorShape::Block);
+}
+
+#[rstest]
+fn given_replace_mode_when_the_caret_shape_is_read_then_it_underlines_a_character() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("word");
+    press(&mut vim, &mut buffer, Key::ch('R'));
+    assert_eq!(vim.mode(), Mode::Replace);
+    assert_eq!(vim.cursor_shape(), CursorShape::Underline);
+}
+
+#[rstest]
+fn given_each_mark_when_the_caret_shape_is_read_then_it_covers_a_character() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two\nthree");
+    for key in ['v', 'V'] {
+        press(&mut vim, &mut buffer, Key::ch(key));
+        assert_eq!(
+            vim.cursor_shape(),
+            CursorShape::Block,
+            "{key} did not cover a character"
+        );
+        press(&mut vim, &mut buffer, Key::escape());
+    }
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    assert_eq!(vim.mode(), Mode::VisualBlock);
+    assert_eq!(vim.cursor_shape(), CursorShape::Block);
+}
+
+#[rstest]
+fn given_a_mode_change_when_the_caret_shape_is_read_then_it_follows_the_mode() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("word");
+    assert_eq!(vim.cursor_shape(), CursorShape::Block);
+    press(&mut vim, &mut buffer, Key::ch('i'));
+    assert_eq!(vim.cursor_shape(), CursorShape::Bar);
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(vim.cursor_shape(), CursorShape::Block);
 }

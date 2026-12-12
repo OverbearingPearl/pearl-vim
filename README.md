@@ -24,7 +24,11 @@ plays it. `"` names the register a verb writes to or pastes from; `"` alone
 is the unnamed one.
 
 The buffer it edits is `pearl-text`'s; the terminal that shows it belongs to
-whoever drives this crate.
+whoever drives this crate. The editor names what the caret means:
+`cursor_shape()` gives a block in Normal and the marks, a bar in Insert and an
+underline in Replace. The host paints that shape with whatever thickness,
+blink and colour its terminal uses. `selection_shape()` does the same for a
+live mark, down to a block's rows and columns. Neither draws anything.
 
 `/` and `?` open a search; letters grow the query and move the caret to each
 match, `Enter` keeps it and `Esc` returns to where the search began. A query

@@ -161,6 +161,17 @@ impl Vim {
             Mode::Normal | Mode::Visual | Mode::VisualLine | Mode::VisualBlock => normal(),
         }
     }
+    /// The caret the host should draw. Which shape a mode wears is the
+    /// editor's knowledge; the terminal that paints it is the host's.
+    pub fn cursor_shape(&self) -> CursorShape {
+        match self.mode {
+            Mode::Insert => CursorShape::Bar,
+            Mode::Replace => CursorShape::Underline,
+            Mode::Normal | Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
+                CursorShape::Block
+            }
+        }
+    }
     /// The selection a host should draw. A block is rows and columns, not a
     /// single character range, so a host that only knows one range must not
     /// try to paint a rectangle from [`Vim::selection`]-style answers.

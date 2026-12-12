@@ -26,6 +26,10 @@
 //! then `y` then `p` puts the words in at the caret. `"` names the register a
 //! verb writes to or pastes from; the unnamed one is `"`.
 //!
+//! `cursor_shape()` says whether the caret covers a character (Normal and
+//! the marks), stands between them (Insert) or underlines one (`R`);
+//! `selection_shape()` does the same for a live mark. The host paints both.
+//!
 //! The tables are the host's to rewrite (`pearl_vim::insert()` and
 //! `normal()` are defaults). The keys that *begin* a sequence (`g`, `d`, `c`,
 //! `y`, `>`, `<`) are the editor's: a two-key verb cannot be rebound one half
@@ -83,6 +87,24 @@ pub enum Mode {
     VisualLine,
     /// A rectangle from the anchor's line and column to the caret's (`C-v`).
     VisualBlock,
+}
+
+/// What the surface may draw for the caret. The editor names the shape its
+/// mode implies; the terminal, which the host owns, decides how thick the
+/// bar is, whether it blinks and which of its colours it wears.
+///
+/// A block stands over the character a motion would move from. A bar stands
+/// between characters, where the next key writes. An underline stands over
+/// the character the next key writes over (`R`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CursorShape {
+    /// Over the character: Normal and the three marks.
+    Block,
+    /// Between characters, where the next key writes: Insert.
+    Bar,
+    /// Over the character the next key replaces: Replace.
+    Underline,
 }
 
 /// What the surface may draw for a live selection. A block carries rows and

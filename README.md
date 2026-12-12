@@ -1,132 +1,32 @@
 # pearl-vim
 
-Normal, Insert and Visual, and the verbs a paragraph is written with, as a
-state machine.
+Vim's modal text-editing keys as a state machine, over `pearl-text`'s buffer.
 
-Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the common
-pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); tags are not
-here. `%` hops to the other half of a pair, `*`/`#` search the word under the
-caret, and `>>`/`<<` indent or outdent whole lines by four spaces. `:s/old/new`
-replaces every match on the current line, `:%s/old/new` in the whole draft.
-What is here is the shape -- a mode decides what a key means, an operator
-takes a target, a count repeats it, `.` does the last change again -- because
-that shape is what a person's hands remember.
+Modes decide what a key means; operators take targets; counts repeat them and
+`.` repeats the last change. Terminals, screens and event loops belong to the
+host, not to this crate.
 
-`q{register}` records keys and `@{register}` plays them; a replay stops where
-a command is meant for the host, because a macro that submits a task is a
-task nobody asked for.
-
-`Register` is an enum rather than a string because a vim register holds more
-than words: it holds keys too. Words remember whether they came from whole
-lines, which is the difference `p` acts on -- `yy` then `p` opens a line and
-a marked run then `p` goes in at the caret. Keys are a macro, and pasting one
-plays it. `"` names the register a verb writes to or pastes from; `"` alone
-is the unnamed one.
-
-The buffer it edits is `pearl-text`'s; the terminal that shows it belongs to
-whoever drives this crate. The editor names what the caret means:
-`cursor_shape()` gives a block in Normal and the marks, a bar in Insert and an
-underline in Replace. The host paints that shape with whatever thickness,
-blink and colour its terminal uses. `selection_shape()` does the same for a
-live mark, down to a block's rows and columns. Neither draws anything.
-
-`/` and `?` open a search; letters grow the query and move the caret to each
-match, `Enter` keeps it and `Esc` returns to where the search began. A query
-never writes to the buffer. `n` and `N` repeat the last one in either
-direction. Inside a live search `M-p` and `M-n` walk the confirmed queries,
-newest first, so a search already made need not be typed again; the recalled
-text keeps the current prompt and direction. The search itself is
-`pearl-text`'s `find`, so the query matches in characters and not bytes. A
-host reads `query()` to draw the prompt: the editor owns the query, the host
-owns the screen.
-
-`gg`, `G`, named marks, searches, `*`, `#` and `%` leave a jump on a history
-the editor keeps: `C-o` walks back, `C-i` walks forward, and `''` returns to
-the last jump. A terminal sends `C-i` as Tab, which is free in Normal but
-still ends an insert; a new jump drops the way forward. Short jumps such as
-`h`, `j`, `w` and `f` are not recorded, so walking across a line does not
-push the history around.
-
-`*` and `#` take the word under the caret as the query and hand it to the
-same search, forward or backward; what they set, `n` and `N` repeat. `>>` and
-`<<` indent or outdent whole lines, taking a count of lines or every line a
-mark touches. Neither needs more of the host than the keys it already sends.
-`v` and `V` mark characters and whole lines; `C-v` marks a rectangle of rows
-and columns, `o` trades its corners, and `I`/`A` write the same words before
-or after the block on every line. `d`, `y`, `c` and the case verbs take only
-the marked columns. `gv` marks the last selection again, keeping both ends
-and whether it was characters, lines or a block, so an escape or an operator
-that consumed the mark does not make the hand select it twice.
-A block `y` keeps its columns in the register with breaks between the rows;
-`p` puts them back one row at a time from the caret's column, and leaves rows
-past the end of the draft alone. A word or a line register still pastes as
-one run of text.
-`gU`, `gu` and `g~` change case over a motion, a text object, a whole line
-(`gUU`) or the current mark. They rewrite the span without killing it: no
-register is touched and no insert begins.
-
-`R` writes over characters in place, the way `r` writes over just one: a
-character takes the one under the caret and the caret steps past it, without
-pushing the rest of the line along. A line break is never covered -- at the
-edge of a line the new character is written before it -- and `Backspace`
-steps back over what was written without taking it away. `Esc` returns to
-Normal and `.` repeats a finished session.
-
-`ys` puts a pair around a target, so `ysiw"` wraps the word under the caret
-and `ysaw(` wraps it with the blank beside it. A motion names the target too,
-and a delimiter may be either half of a pair: `ds(` and `ds)` both take the
-parentheses at the caret away, and `cs"'` turns double quotes into single
-ones. A delimiter that names no pair writes nothing.
-
-`:s/old/new` and `:%s/old/new` write a replacement over every match, on the
-caret's line or in the whole draft. The two halves stay separate in `Query`,
-so a host reads `prompt`, `text` and `replacement()` and draws the command
-line without guessing where one half ends. `Enter` writes, `Esc` calls the
-whole thing off. Matches are found with `pearl-text`'s `find_all`, so a
-Chinese replacement counts characters; an empty search writes nothing.
-
-Vim's words are not the plain field's words: `w`, `b` and `e` treat a run
-of letters, digits and underscores as one word and a run of any other
-non-blank as another, which is why they live in this crate and not in
-`pearl-text`. `d3w` works as it does there: a number between the operator
-and its target is the target's count.
-
-`{` and `}` step to the first line of the previous and next paragraph, their
-blank runs skipped, and an operator takes the span across them: `d}` takes
-to the next paragraph's first line. Both are jumps, so `C-o` walks back.
-`C-a` and `C-x` add to and take from the first number on the caret's line;
-a count is the amount, a leading zero keeps the number's width, and `.`
-repeats the same change on the number the caret stayed on.
-
-## Versions
-
-`0.1.0` is the first release, and the shape is meant to hold. A `0.1.x`
-release adds; it does not change what is already here.
-
-`Command` grows when an editor learns a verb, and `Mode` grows when vim
-gains one -- Replace arrived as `Mode::Replace`. `Register` grows when a register learns
-to hold something new, and the macro mode is the next one. Both are `#[non_exhaustive]`, so a host
-writes one `_` arm once and a new one arrives without a new release of the
-host.
-
-A change that cannot be an addition is `0.2.0`, and its notes say the one line
-a host edits.
-
-## Building
-
-```
+```sh
 make lint     # the check suite in ci/
 make test     # the stories in crates/*/tests/
 ```
 
-The suite arrives as a subtree in `ci/` and is shared with the other crates of
-this family; `config/ci.toml` is this repository's own.
+`ci/` is a subtree of `ci-rust`, shared with the rest of the family.
+`config/ci.toml` is this repository's own policy.
+
+## Details
+
+| Document | What it holds |
+|----------|---------------|
+| [docs/keys.md](docs/keys.md) | Modes, motions, marks, registers, searches, substitution, case, numbers |
+| [docs/versions.md](docs/versions.md) | What a `0.1.x` release promises |
 
 ## In the family
 
-- **Built on:** [pearl-text](https://crates.io/crates/pearl-text) -- the buffer
-  and the key vocabulary live there.
-- **Used by:** [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground)
-  and the editor surface in [pearl-agent](https://crates.io/crates/pearl-agent).
+- **Built on:** [pearl-text](https://github.com/OverbearingPearl/pearl-text) —
+  the buffer and key vocabulary live there.
+- **Used by:** [pearl-keys-playground](https://github.com/OverbearingPearl/pearl-keys-playground)
+  and the editor surface in [pearl-agent](https://github.com/OverbearingPearl/pearl-agent).
 
-See [the family map](https://github.com/OverbearingPearl/pearl-agent#the-family) for the whole set.
+See [the family map](https://github.com/OverbearingPearl/pearl-agent#the-family)
+for the whole set.

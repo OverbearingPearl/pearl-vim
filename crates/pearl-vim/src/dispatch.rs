@@ -2,7 +2,7 @@
 //! `.` changes, the two-key sequences, and the table of host commands all meet
 //! here; the verbs themselves are in [`super::edit`] and [`super::query`].
 use crate::motion::Motion;
-use crate::text::pair_for;
+use crate::text::{hold_on_line, pair_for};
 use crate::*;
 
 impl Vim {
@@ -11,18 +11,35 @@ impl Vim {
     /// through `handle_one` below and never become a change of their own.
     pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         self.remember_visual(buffer);
-        if self.repeating || self.depth > 0 || self.query.is_some() {
-            return self.handle_one(key, buffer, map);
-        }
-        // A `.` in Normal manages `last_change` itself; in Insert it is a
-        // full stop like any other letter.
-        if self.mode == Mode::Normal && !key.ctrl && !key.alt && key.code == Code::Char('.') {
-            return self.handle_one(key, buffer, map);
-        }
-        let before = buffer.text().to_string();
+        let direct = self.repeating
+            || self.depth > 0
+            || self.query.is_some()
+            // A `.` in Normal manages `last_change` itself; in Insert it is a
+            // full stop like any other letter.
+            || (self.mode == Mode::Normal
+                && !key.ctrl
+                && !key.alt
+                && key.code == Code::Char('.'));
+        let before = (!direct).then(|| buffer.text().to_string());
         let from_insert = matches!(self.mode, Mode::Insert | Mode::Replace);
         let outcome = self.handle_one(key, buffer, map);
-        self.track(key, &before, from_insert, buffer, map, &outcome);
+        if let Some(before) = before {
+            self.track(key, &before, from_insert, buffer, map, &outcome);
+        }
+        // The bar in Insert may stand after the last word. A block covers a
+        // character, so in Normal a motion that reached a break or the end of
+        // the draft is brought back onto the last character of its line.
+        if self.mode == Mode::Normal {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let held = hold_on_line(&chars, buffer.caret());
+            if held != buffer.caret() {
+                let mark = buffer.mark();
+                buffer.set_caret(held);
+                if let Some(mark) = mark {
+                    buffer.set_mark(mark);
+                }
+            }
+        }
         outcome
     }
     /// Decide whether a key belongs to the change being typed and commit the

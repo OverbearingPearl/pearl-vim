@@ -314,7 +314,10 @@ pub struct Vim {
 }
 
 impl Default for Vim {
+    /// A hand opening a draft meets the block of Normal mode, as it would in
+    /// vim. A host that wants words written without an `i` first asks for
+    /// [`Vim::typing`] instead; the default does not make that choice for it.
     fn default() -> Self {
-        Self::typing()
+        Self::starting_in(Mode::Normal)
     }
 }

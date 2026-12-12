@@ -2257,3 +2257,82 @@ fn given_a_mode_change_when_the_caret_shape_is_read_then_it_follows_the_mode() {
     press(&mut vim, &mut buffer, Key::escape());
     assert_eq!(vim.cursor_shape(), CursorShape::Block);
 }
+
+#[rstest]
+fn given_a_fresh_editor_when_the_default_is_built_then_it_starts_in_normal_mode() {
+    let vim = Vim::default();
+    assert_eq!(vim.mode(), Mode::Normal);
+    assert_eq!(vim.cursor_shape(), CursorShape::Block);
+}
+
+#[rstest]
+fn given_a_line_when_l_walks_to_the_end_then_the_caret_stays_on_the_last_character() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    buffer.set_caret(2);
+    press(&mut vim, &mut buffer, Key::ch('l'));
+    assert_eq!(
+        buffer.caret(),
+        2,
+        "l left the block past the last character"
+    );
+}
+
+#[rstest]
+fn given_a_line_when_dollar_arrives_then_the_caret_sits_on_the_last_character() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::ch('$'));
+    assert_eq!(buffer.caret(), 6, "$ did not stop on the last character");
+}
+
+#[rstest]
+fn given_a_short_line_below_when_j_arrives_then_the_caret_stays_on_its_last_character() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("abcdef\nx");
+    buffer.set_caret(5);
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    assert_eq!(
+        buffer.caret(),
+        7,
+        "j left the block past the short line's only character"
+    );
+}
+
+#[rstest]
+fn given_an_empty_line_when_dollar_arrives_then_the_caret_stays_on_the_break() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\n\ntwo");
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('$'));
+    assert_eq!(
+        buffer.caret(),
+        4,
+        "the empty line has no character to cover"
+    );
+}
+
+#[rstest]
+fn given_insert_mode_when_right_walks_past_the_end_then_the_bar_stands_after_the_last_character() {
+    let mut vim = Vim::default();
+    let mut buffer = Buffer::new("one");
+    press(&mut vim, &mut buffer, Key::ch('i'));
+    buffer.set_caret(2);
+    press(&mut vim, &mut buffer, Key::new(Code::Right));
+    assert_eq!(buffer.caret(), 3, "the bar was held back like a block");
+}
+
+#[rstest]
+fn given_insert_mode_at_the_end_when_escape_arrives_then_the_block_pulls_back() {
+    let mut vim = Vim::default();
+    let mut buffer = Buffer::new("one");
+    press(&mut vim, &mut buffer, Key::ch('i'));
+    buffer.set_caret(3);
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(vim.mode(), Mode::Normal);
+    assert_eq!(
+        buffer.caret(),
+        2,
+        "the block was left past the last character"
+    );
+}

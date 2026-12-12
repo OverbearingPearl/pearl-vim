@@ -398,3 +398,16 @@ pub(crate) fn line_end(chars: &[char], from: usize) -> usize {
     }
     at
 }
+
+/// Where a block caret may rest on its line. Insert's bar stands between
+/// characters, even after the last one; a block covers one, so a caret that
+/// reached a break or the end of the draft is pulled back to the last
+/// character. An empty line has no character to cover, so its caret stays
+/// where the break is.
+pub(crate) fn hold_on_line(chars: &[char], at: usize) -> usize {
+    let at = at.min(chars.len());
+    let start = line_start(chars, at);
+    let end = line_end(chars, at);
+    let last = if end > start { end - 1 } else { start };
+    at.min(last).max(start)
+}

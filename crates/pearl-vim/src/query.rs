@@ -6,6 +6,38 @@ use crate::text::{class, word_span};
 use crate::*;
 
 impl Vim {
+    /// `:{line}`: put the caret on the first character of that line. Lines
+    /// are counted from one, and a number past the end leaves the caret
+    /// where it was. It is a jump, so `C-o` can walk back to the origin.
+    pub(crate) fn goto_line(&mut self, line: usize, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let target = line.saturating_sub(1);
+        let mut seen = 0;
+        let mut start = 0;
+        for (at, c) in chars.iter().enumerate() {
+            if seen == target {
+                start = at;
+                break;
+            }
+            if *c == '\n' {
+                seen += 1;
+                start = at + 1;
+                if seen == target {
+                    break;
+                }
+            }
+        }
+        if seen != target {
+            return Outcome::Ignored;
+        }
+        let from = buffer.caret();
+        if start != from {
+            self.push_jump(from);
+            buffer.set_caret(start.min(chars.len()));
+        }
+        buffer.clear_mark();
+        Outcome::Handled
+    }
     /// `:` then `s` or `%s` then `/`: open a substitution. The search half
     /// shows its matches as a plain query does; the replacement half waits
     /// until enter writes it into the chosen stretch.

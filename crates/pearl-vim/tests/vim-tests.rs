@@ -1274,6 +1274,41 @@ fn given_lines_marked_when_shift_right_arrives_then_every_marked_line_is_indente
 }
 
 #[rstest]
+fn given_several_lines_when_colon_line_number_arrives_then_the_caret_goes_to_that_line() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\n\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(9);
+    keys(&mut vim, &mut buffer, ":3");
+    assert_eq!(press(&mut vim, &mut buffer, Key::enter()), Outcome::Handled);
+    assert_eq!(buffer.caret(), 5, "line three starts after the blank line");
+}
+
+#[rstest]
+fn given_a_line_number_past_the_end_when_enter_arrives_then_the_caret_stays_put() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, ":99");
+    assert_eq!(press(&mut vim, &mut buffer, Key::enter()), Outcome::Ignored);
+    assert_eq!(buffer.caret(), 2, "an out-of-range line is no jump");
+}
+
+#[rstest]
+fn given_a_line_jump_when_control_o_arrives_then_the_caret_returns_to_the_origin() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(9);
+    keys(&mut vim, &mut buffer, ":2");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.caret(), 4);
+    press(&mut vim, &mut buffer, Key::ch('o').ctrl());
+    assert_eq!(buffer.caret(), 9, "a line jump is a jump C-o can undo");
+}
+
+#[rstest]
 fn given_a_line_with_repeats_when_colon_s_substitutes_then_that_line_changes() {
     let mut vim = Vim::typing();
     let mut buffer = Buffer::new("one two one\nthree one");

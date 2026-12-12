@@ -6,7 +6,8 @@
 //! tags are not here. `%` hops to the other half of a pair, `*`/`#` search
 //! the word under the caret, and `>>`/`<<` indent whole lines. `C-v` marks a
 //! rectangle, which a verb takes a column at a time and which `I`/`A` write
-//! on every line. `:s/old/new`
+//! on every line. `:{line}` puts the caret on that line's first character.
+//! `:s/old/new`
 //! replaces every match on the current line, `:%s/old/new` in the whole
 //! draft. What is here is the shape -- a mode decides what a key means, an
 //! operator takes a target, a count repeats it, `.` does the last change
@@ -216,8 +217,8 @@ enum Pending {
     SurroundChangeOld,
     /// `cs`: the old pair, waiting for the delimiter of the new one.
     SurroundChangeNew { old: (char, char) },
-    /// `:`, waiting for an ex command; the first slash turns `s` or `%s` into
-    /// a substitution and opens its two halves.
+    /// `:`, waiting for an ex command: digits end in a line jump, while the
+    /// first slash turns `s` or `%s` into a substitution's two halves.
     Ex(String),
 }
 

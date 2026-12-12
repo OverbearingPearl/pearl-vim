@@ -283,6 +283,14 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Ex(mut typed) => match key.code {
+                Code::Enter => {
+                    if !typed.is_empty() && typed.bytes().all(|b| b.is_ascii_digit()) {
+                        let line = typed.parse::<usize>().unwrap_or(usize::MAX);
+                        self.goto_line(line, buffer)
+                    } else {
+                        Outcome::Ignored
+                    }
+                }
                 Code::Char('/') if !key.ctrl && !key.alt => {
                     let all = match typed.as_str() {
                         "s" => false,
@@ -291,8 +299,23 @@ impl Vim {
                     };
                     self.begin_substitute(all, buffer)
                 }
-                Code::Char(c) if !key.ctrl && !key.alt && typed.len() < 2 => {
-                    typed.push(c);
+                Code::Char('%') if !key.ctrl && !key.alt && typed.is_empty() => {
+                    typed.push('%');
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
+                Code::Char('s') if !key.ctrl && !key.alt && (typed.is_empty() || typed == "%") => {
+                    typed.push('s');
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
+                Code::Char(digit @ '0'..='9')
+                    if !key.ctrl
+                        && !key.alt
+                        && typed.len() < 8
+                        && typed.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    typed.push(digit);
                     self.pending = Some(Pending::Ex(typed));
                     Outcome::Handled
                 }

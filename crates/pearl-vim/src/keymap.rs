@@ -93,6 +93,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("n|N", "find the query again, going the other way with N"),
         ("M-p|M-n", "in a search, recall older or newer queries"),
         (
+            ":{line}",
+            "put the caret on the first character of that line",
+        ),
+        (
             ":s/old/new|:%s/old/new",
             "replace every match on this line or in the whole draft",
         ),

@@ -2336,3 +2336,81 @@ fn given_insert_mode_at_the_end_when_escape_arrives_then_the_block_pulls_back() 
         "the block was left past the last character"
     );
 }
+
+#[rstest]
+fn given_a_v_prefix_in_a_search_when_letters_arrive_then_the_pattern_matches() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("call foo9 and foo12");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, r"\vfoo[0-9]+");
+    assert_eq!(
+        buffer.caret(),
+        5,
+        "the pattern's first match moved the caret"
+    );
+    assert_eq!(buffer.mark(), Some(9), "the whole match is marked");
+    let query = vim.query().expect("a query is live");
+    assert_eq!(
+        query.text(),
+        r"\vfoo[0-9]+",
+        "the prefix stays visible in the prompt"
+    );
+}
+
+#[rstest]
+fn given_a_search_without_the_prefix_when_metacharacters_arrive_then_they_are_literal() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("a.c axc");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "a.c");
+    assert_eq!(buffer.caret(), 0, "a dot without the prefix matches a dot");
+    assert_eq!(buffer.mark(), Some(3), "only the literal three characters");
+}
+
+#[rstest]
+fn given_a_confirmed_pattern_when_n_arrives_then_it_repeats_as_a_pattern() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("foo1 foo22 foo333");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, r"\vfoo[0-9]+");
+    press(&mut vim, &mut buffer, Key::enter());
+    press(&mut vim, &mut buffer, Key::ch('n'));
+    assert_eq!(buffer.caret(), 5, "n found the second match");
+    assert_eq!(
+        vim.last_query().map(|q| q.text()),
+        Some(r"\vfoo[0-9]+"),
+        "n kept the pattern"
+    );
+}
+
+#[rstest]
+fn given_an_unsupported_pattern_when_it_is_typed_then_the_caret_does_not_move() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, r"\v\d");
+    assert_eq!(buffer.caret(), 0, "a refused pattern moves nothing");
+    assert_eq!(buffer.mark(), None, "and leaves no match marked");
+}
+
+#[rstest]
+fn given_a_pattern_substitution_when_enter_arrives_then_every_match_is_written() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("a1 b22 c333");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, ":");
+    keys(&mut vim, &mut buffer, "%s/");
+    keys(&mut vim, &mut buffer, r"\v[0-9]+");
+    press(&mut vim, &mut buffer, Key::ch('/'));
+    keys(&mut vim, &mut buffer, "#");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "a# b# c#", "the pattern replaced every run");
+}

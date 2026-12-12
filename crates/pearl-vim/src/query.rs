@@ -90,9 +90,9 @@ impl Vim {
         let Some(query) = self.query.as_ref() else {
             return Outcome::Ignored;
         };
-        let needle: Vec<char> = query.text().chars().collect();
+        let needle = Needle::of(query.text());
         let replacement = query.replacement().unwrap_or("").to_string();
-        if needle.is_empty() {
+        if matches!(&needle, Needle::Literal(empty) if empty.is_empty()) {
             self.query = None;
             buffer.clear_mark();
             return Outcome::Handled;
@@ -103,7 +103,7 @@ impl Vim {
         } else {
             buffer.line_range(buffer.caret())
         };
-        let spans = find_all(&chars[start..end], &needle);
+        let spans = needle.find_all(&chars[start..end]);
         if spans.is_empty() {
             self.query = None;
             buffer.clear_mark();
@@ -158,8 +158,8 @@ impl Vim {
             return Outcome::Handled;
         }
         let chars: Vec<char> = buffer.text().chars().collect();
-        let needle: Vec<char> = query.text().chars().collect();
-        let Some((from, to)) = find(&chars, &needle, self.query_origin, query.backward()) else {
+        let needle = Needle::of(query.text());
+        let Some((from, to)) = needle.find(&chars, self.query_origin, query.backward()) else {
             buffer.clear_mark();
             return Outcome::Handled;
         };
@@ -234,10 +234,10 @@ impl Vim {
         };
         let text = query.text().to_string();
         let chars: Vec<char> = buffer.text().chars().collect();
-        let needle: Vec<char> = text.chars().collect();
+        let needle = Needle::of(&text);
         let caret = buffer.caret();
         let from = if backward { caret } else { caret + 1 };
-        let Some((start, to)) = find(&chars, &needle, from, backward) else {
+        let Some((start, to)) = needle.find(&chars, from, backward) else {
             return Outcome::Ignored;
         };
         self.push_jump(caret);

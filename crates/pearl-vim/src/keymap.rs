@@ -88,7 +88,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         (";|,", "repeat the last find, or go the other way"),
         (
             "/|?",
-            "search forward or back; type, Enter confirms, Esc cancels",
+            "search forward or back; start the query with \\v for a pattern, Enter confirms, Esc cancels",
         ),
         ("n|N", "find the query again, going the other way with N"),
         ("M-p|M-n", "in a search, recall older or newer queries"),

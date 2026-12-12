@@ -11,7 +11,10 @@
 //! reports, and `gqq` does the same to one line; `gq` also takes a motion or
 //! a mark. `:s/old/new`
 //! replaces every match on the current line, `:%s/old/new` in the whole
-//! draft. What is here is the shape -- a mode decides what a key means, an
+//! draft. A query starting with `\v` uses the shared lite pattern dialect
+//! from `pearl-text` instead of matching literally; the prefix stays visible
+//! in the prompt. What is here is the shape -- a mode decides what a key
+//! means, an
 //! operator takes a target, a count repeats it, `.` does the last change
 //! again -- because that shape is what a person's hands remember.
 //!
@@ -47,8 +50,54 @@ mod visual;
 
 pub use keymap::{help, insert, normal, unreachable};
 
-pub(crate) use pearl_text::{Buffer, Code, Command, Key, KeyMap, Outcome, Query, find, find_all};
+pub(crate) use pearl_text::{
+    Buffer, Code, Command, Key, KeyMap, Outcome, Pattern, Query, find, find_all,
+};
 pub(crate) use std::collections::BTreeMap;
+
+/// A query's matches, with the `\v` prefix opting into the shared lite
+/// dialect. The prefix stays in the query text so the host draws the mark;
+/// only the matching code strips it. A pattern the dialect refuses matches
+/// nothing -- it never falls back to reading the meta characters literally,
+/// which would move the caret to a place the hand did not ask for.
+pub(crate) enum Needle {
+    Literal(Vec<char>),
+    Pattern(Pattern),
+    Invalid,
+}
+
+impl Needle {
+    pub(crate) fn of(text: &str) -> Self {
+        match text.strip_prefix("\\v") {
+            Some(source) => match Pattern::compile(source) {
+                Ok(pattern) => Self::Pattern(pattern),
+                Err(_) => Self::Invalid,
+            },
+            None => Self::Literal(text.chars().collect()),
+        }
+    }
+
+    pub(crate) fn find(
+        &self,
+        chars: &[char],
+        from: usize,
+        backward: bool,
+    ) -> Option<(usize, usize)> {
+        match self {
+            Self::Literal(needle) => find(chars, needle, from, backward),
+            Self::Pattern(pattern) => pattern.find(chars, from, backward),
+            Self::Invalid => None,
+        }
+    }
+
+    pub(crate) fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
+        match self {
+            Self::Literal(needle) => find_all(chars, needle),
+            Self::Pattern(pattern) => pattern.find_all(chars),
+            Self::Invalid => Vec::new(),
+        }
+    }
+}
 
 /// The register a verb uses when no `"` named one.
 const UNNAMED: char = '"';

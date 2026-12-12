@@ -167,7 +167,12 @@ impl Vim {
             Pending::Prefix { key: prefix, named } => self.finish(prefix, named, key, buffer),
             Pending::Object { verb, named, inner } => match key.code {
                 Code::Char(object) if !key.ctrl && !key.alt => {
-                    self.take_object(verb, buffer, named, inner, object)
+                    if verb == 'q' {
+                        let _ = named;
+                        self.reflow_object(buffer, inner, object)
+                    } else {
+                        self.take_object(verb, buffer, named, inner, object)
+                    }
                 }
                 _ => Outcome::Ignored,
             },
@@ -488,6 +493,38 @@ impl Vim {
                 Outcome::Handled
             }
             ('g', Code::Char('v')) => self.reselect(buffer),
+            // `gq`: a reflow operator. The next key is its target -- another
+            // `q` for this line, an object, or a motion.
+            ('g', Code::Char('q')) => {
+                self.pending = Some(Pending::Prefix { key: 'q', named });
+                Outcome::Handled
+            }
+            ('q', Code::Char('q')) => self.reflow_lines(buffer),
+            ('q', Code::Char(c @ ('i' | 'a'))) => {
+                self.pending = Some(Pending::Object {
+                    verb: 'q',
+                    named,
+                    inner: c == 'i',
+                });
+                Outcome::Handled
+            }
+            ('q', Code::Char(c)) => {
+                let motion = match c {
+                    'w' => Some(Motion::Word),
+                    'b' => Some(Motion::WordBack),
+                    'e' => Some(Motion::WordEnd),
+                    '$' => Some(Motion::LineEnd),
+                    '^' => Some(Motion::FirstNonBlank),
+                    '0' => Some(Motion::LineStart),
+                    '{' => Some(Motion::ParagraphBackward),
+                    '}' => Some(Motion::ParagraphForward),
+                    _ => None,
+                };
+                match motion {
+                    Some(motion) => self.reflow_motion(buffer, motion),
+                    None => Outcome::Ignored,
+                }
+            }
             ('g', Code::Char(c @ ('U' | 'u' | '~'))) => {
                 // In visual mode `gU` needs no third key: the mark is the
                 // target. Otherwise wait for the motion or object to take.

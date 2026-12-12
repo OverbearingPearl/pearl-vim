@@ -2101,3 +2101,106 @@ fn given_an_incremented_number_when_dot_arrives_then_the_increase_repeats() {
     press(&mut vim, &mut buffer, Key::ch('.'));
     assert_eq!(buffer.text(), "count = 43", "dot ran the same add again");
 }
+
+#[rstest]
+fn given_a_long_line_when_gqq_arrives_then_its_words_are_folded_to_the_width() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(12);
+    let mut buffer = Buffer::new("one two three four");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gqq");
+    assert_eq!(buffer.text(), "one two\nthree four");
+    assert_eq!(buffer.caret(), 0, "the caret sits on the first word");
+}
+
+#[rstest]
+fn given_an_indented_line_when_gqq_arrives_then_every_wrapped_line_keeps_the_indent() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(12);
+    let mut buffer = Buffer::new("  one two three");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "gqq");
+    assert_eq!(buffer.text(), "  one two\n  three");
+    assert_eq!(buffer.caret(), 2, "the caret sits past the indent");
+}
+
+#[rstest]
+fn given_a_line_that_fits_when_gqq_arrives_then_nothing_is_written() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(40);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    assert_eq!(press(&mut vim, &mut buffer, Key::ch('g')), Outcome::Handled);
+    press(&mut vim, &mut buffer, Key::ch('q'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('q')),
+        Outcome::Handled,
+        "gqq still answers, but writes nothing"
+    );
+    assert_eq!(buffer.text(), "one two three");
+    buffer.undo();
+    assert_eq!(buffer.text(), "one two three", "no undo step was added");
+}
+
+#[rstest]
+fn given_wide_characters_when_gqq_arrives_then_each_counts_as_two_columns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(8);
+    let mut buffer = Buffer::new("中文 测试");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gqq");
+    // Each pair is four columns; with a separator they cannot share a line.
+    assert_eq!(buffer.text(), "中文\n测试");
+}
+
+#[rstest]
+fn given_a_paragraph_over_several_lines_when_gqip_arrives_then_it_is_one_reflowed_span() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(7);
+    let mut buffer = Buffer::new("aaa bbb ccc\nddd eee fff");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gqip");
+    assert_eq!(buffer.text(), "aaa bbb\nccc ddd\neee fff");
+}
+
+#[rstest]
+fn given_a_reflowed_line_when_undo_arrives_then_the_original_line_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(8);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gqq");
+    assert_eq!(buffer.text(), "one two\nthree");
+    buffer.undo();
+    assert_eq!(
+        buffer.text(),
+        "one two three",
+        "one undo step folded the line back"
+    );
+}
+
+#[rstest]
+fn given_marked_lines_when_gq_arrives_then_the_selection_is_reflowed() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(8);
+    let mut buffer = Buffer::new("head\none two three\ntail");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    press(&mut vim, &mut buffer, Key::ch('V'));
+    press(&mut vim, &mut buffer, Key::ch('g'));
+    press(&mut vim, &mut buffer, Key::ch('q'));
+    press(&mut vim, &mut buffer, Key::ch('q'));
+    assert_eq!(buffer.text(), "head\none two\nthree\ntail");
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_motion_when_gq_takes_it_then_the_words_it_covers_are_folded() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    vim.set_width(6);
+    let mut buffer = Buffer::new("one two three rest");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gqw");
+    // `w` lands on "two", so only the first word span is reflowed: no change.
+    assert_eq!(buffer.text(), "one two three rest");
+}

@@ -2,6 +2,83 @@
 //! paragraph spans, line and block geometry, case, and block insertion. No
 //! editor state here -- only slices of `char` and absolute positions.
 use pearl_text::{Buffer, Outcome};
+use unicode_width::UnicodeWidthChar;
+
+/// The columns a run of characters takes on a screen. A wide glyph -- most
+/// CJK characters, for one -- costs two, and a zero-width one costs nothing.
+pub(crate) fn display_width(chars: &[char]) -> usize {
+    chars
+        .iter()
+        .map(|&c| UnicodeWidthChar::width(c).unwrap_or(0))
+        .sum()
+}
+
+/// Reflow the words of a span into lines no wider than `width` columns. The
+/// leading horizontal space of the first line is the indent of every line;
+/// words are separated by one space, so no line ends in one. Every kind of
+/// whitespace -- space, tab and break alike -- is a word boundary, which is
+/// what makes a paragraph written over several lines fold into one. A span
+/// holding no word has no reflow.
+pub(crate) fn reflow(chars: &[char], width: usize) -> Option<String> {
+    // The leading spaces are an indent every line keeps. The trailing
+    // whitespace -- spaces and, for a paragraph or a line mark, its final
+    // break -- is a boundary the caller owns; folding it into the words would
+    // glue the next line on. So only the middle is folded.
+    let mut indent_end = 0;
+    while indent_end < chars.len() && matches!(chars[indent_end], ' ' | '\t') {
+        indent_end += 1;
+    }
+    let indent: String = chars[..indent_end].iter().collect();
+    let room = width
+        .saturating_sub(display_width(&chars[..indent_end]))
+        .max(1);
+
+    let mut fold_end = chars.len();
+    while fold_end > indent_end && chars[fold_end - 1].is_whitespace() {
+        fold_end -= 1;
+    }
+    let tail: String = chars[fold_end..].iter().collect();
+
+    let mut words = Vec::new();
+    let mut at = indent_end;
+    while at < fold_end {
+        while at < fold_end && chars[at].is_whitespace() {
+            at += 1;
+        }
+        let from = at;
+        while at < fold_end && !chars[at].is_whitespace() {
+            at += 1;
+        }
+        if from < at {
+            words.push((from, at));
+        }
+    }
+    if words.is_empty() {
+        return None;
+    }
+
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for (from, to) in words {
+        let word: String = chars[from..to].iter().collect();
+        let wide = display_width(&chars[from..to]);
+        if line.is_empty() {
+            line = word;
+            used = wide;
+        } else if used + 1 + wide <= room {
+            line.push(' ');
+            line.push_str(&word);
+            used += 1 + wide;
+        } else {
+            lines.push(format!("{indent}{line}"));
+            line = word;
+            used = wide;
+        }
+    }
+    lines.push(format!("{indent}{line}{tail}"));
+    Some(lines.join("\n"))
+}
 
 /// The pairs vim's `%` and the paired text objects know about.
 pub(crate) const PAIRS: [(char, char); 5] =

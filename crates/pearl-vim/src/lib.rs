@@ -7,7 +7,9 @@
 //! the word under the caret, and `>>`/`<<` indent whole lines. `C-v` marks a
 //! rectangle, which a verb takes a column at a time and which `I`/`A` write
 //! on every line. `:{line}` puts the caret on that line's first character.
-//! `:s/old/new`
+//! `gqip` folds a paragraph's words into lines that fit the width the host
+//! reports, and `gqq` does the same to one line; `gq` also takes a motion or
+//! a mark. `:s/old/new`
 //! replaces every match on the current line, `:%s/old/new` in the whole
 //! draft. What is here is the shape -- a mode decides what a key means, an
 //! operator takes a target, a count repeats it, `.` does the last change
@@ -58,6 +60,9 @@ const QUERY_LIMIT: usize = 32;
 
 /// What one `>` adds and one `<` takes away.
 const SHIFT: &str = "    ";
+
+/// The columns a reflow fills when a host has not said how wide its draft is.
+const DEFAULT_WIDTH: usize = 80;
 
 /// Which set of meanings the keys have.
 ///
@@ -281,6 +286,9 @@ pub struct Vim {
     /// The selection `gv` re-enters, refreshed on every key pressed while a
     /// selection is live so an escape or an operator cannot take it first.
     last_visual: Option<LastVisual>,
+    /// The columns a `gq` reflows to. The host owns the glass and tells us its
+    /// width; until then this is the conventional eighty.
+    width: usize,
 }
 
 impl Default for Vim {

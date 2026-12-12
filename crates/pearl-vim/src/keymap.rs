@@ -161,6 +161,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "gU|gu|g~",
             "upper, lower, or turn over the case of a motion, object, line or mark",
         ),
+        (
+            "gq",
+            "reflow a motion, object, line (gqq) or mark into the host's width",
+        ),
         (".", "do the last change again, with a count of your own"),
         ("u", "undo"),
         ("C-r", "put back what undo took"),

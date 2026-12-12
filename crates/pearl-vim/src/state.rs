@@ -37,6 +37,7 @@ impl Vim {
             cursor: None,
             line_anchor: None,
             last_visual: None,
+            width: DEFAULT_WIDTH,
         }
     }
     pub fn mode(&self) -> Mode {
@@ -71,7 +72,17 @@ impl Vim {
             cursor: None,
             line_anchor: None,
             last_visual: None,
+            width: DEFAULT_WIDTH,
         }
+    }
+    /// How many columns a `gq` fills. A host that knows its glass sets this;
+    /// the default is eighty. Zero and one both mean one column.
+    pub fn set_width(&mut self, width: usize) {
+        self.width = width.max(1);
+    }
+    /// The width a `gq` fills, for a host that wants to report it.
+    pub fn width(&self) -> usize {
+        self.width
     }
     /// Whether a macro is being recorded.
     pub fn recording(&self) -> Option<char> {

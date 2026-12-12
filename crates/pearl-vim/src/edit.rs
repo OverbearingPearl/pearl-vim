@@ -882,4 +882,129 @@ impl Vim {
         buffer.set_caret(from);
         Outcome::Handled
     }
+
+    /// `gq`: fold the words of `from..to` into lines that fit the width. The
+    /// span is replaced in one edit -- one step of the buffer's undo -- and
+    /// the caret lands on the first word, past its indent. If the words
+    /// already fit, nothing is written.
+    pub(crate) fn reflow_span(
+        &mut self,
+        buffer: &mut Buffer,
+        (from, to): (usize, usize),
+    ) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let (from, to) = (from.min(chars.len()), to.min(chars.len()));
+        if from >= to {
+            return Outcome::Ignored;
+        }
+        let Some(filled) = reflow(&chars[from..to], self.width) else {
+            return Outcome::Ignored;
+        };
+        let indent = filled.chars().take_while(|c| c.is_whitespace()).count();
+        let landing = from + indent.min(filled.chars().count());
+        // A span that already fits is left alone, so a `gq` on tidy words
+        // writes nothing and adds no step to the undo.
+        if filled == chars[from..to].iter().collect::<String>() {
+            buffer.set_caret(landing);
+            return Outcome::Handled;
+        }
+        buffer.set_caret(to);
+        buffer.set_mark(from);
+        // insert() replaces the selection in one remembered edit.
+        buffer.insert(&filled);
+        buffer.set_caret(landing);
+        Outcome::Handled
+    }
+
+    /// The lines `gq` covers when no motion or object was given: the one the
+    /// caret is on, in visual mode the marked run, and with a count that many
+    /// lines down from the caret's.
+    pub(crate) fn reflow_lines(&mut self, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        if chars.is_empty() {
+            return Outcome::Ignored;
+        }
+        let span = if self.mode == Mode::VisualLine || self.mode == Mode::Visual {
+            if let Some((from, to)) = self.marked_lines(buffer) {
+                (from, to)
+            } else if let Some((from, to)) = buffer.selection() {
+                (from, to)
+            } else {
+                return Outcome::Ignored;
+            }
+        } else {
+            let count = self.take_count();
+            let from = line_start(&chars, buffer.caret());
+            let mut to = line_end(&chars, from);
+            for _ in 1..count {
+                let next = (to + 1).min(chars.len());
+                if next >= chars.len() {
+                    break;
+                }
+                to = line_end(&chars, next);
+            }
+            (from, to)
+        };
+        let outcome = self.reflow_span(buffer, span);
+        if self.mode != Mode::Normal {
+            self.mode = Mode::Normal;
+            buffer.clear_mark();
+            self.leave_lines();
+        }
+        outcome
+    }
+
+    /// `gq` with a motion: the words between the caret and where the motion
+    /// lands. A count repeats the motion the way an operator's does.
+    pub(crate) fn reflow_motion(&mut self, buffer: &mut Buffer, motion: Motion) -> Outcome {
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let caret = buffer.caret();
+            let to = motion.at(&chars, caret);
+            outcome = self.reflow_span(buffer, (caret.min(to), caret.max(to)));
+            if matches!(outcome, Outcome::Ignored) {
+                break;
+            }
+        }
+        outcome
+    }
+
+    /// `gq` with an object: `ip`/`ap` take the paragraph of non-blank lines,
+    /// `iw`/`aw` the word. The span comes from the same measurement an
+    /// operator uses, but the words are reflowed rather than taken away.
+    pub(crate) fn reflow_object(
+        &mut self,
+        buffer: &mut Buffer,
+        inner: bool,
+        object: char,
+    ) -> Outcome {
+        let pair = PAIRS.iter().find(|(open, _)| *open == object);
+        if object != 'w' && object != 'p' && pair.is_none() {
+            return Outcome::Ignored;
+        }
+        let times = self.take_count();
+        let mut outcome = Outcome::Ignored;
+        for _ in 0..times {
+            let chars: Vec<char> = buffer.text().chars().collect();
+            let caret = buffer.caret();
+            let span = if object == 'w' {
+                word_span(&chars, caret, inner)
+            } else if object == 'p' {
+                paragraph_span(&chars, caret, inner)
+            } else {
+                let (open, close) = pair.expect("a paired object");
+                paired_span(&chars, caret, *open, *close, inner)
+            };
+            let Some(span) = span else {
+                break;
+            };
+            outcome = self.reflow_span(buffer, span);
+            if matches!(outcome, Outcome::Ignored) {
+                break;
+            }
+        }
+        outcome
+    }
 }

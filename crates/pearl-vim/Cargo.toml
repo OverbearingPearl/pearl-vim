@@ -1,6 +1,6 @@
 [package]
 name = "pearl-vim"
-description = "Vim's modal text-editing keys as a state machine, with tables the host can rewrite"
+description = "Vim's modal text-editing keys as a state machine, with tables the host can rewrite."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

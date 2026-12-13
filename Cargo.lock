@@ -87,7 +87,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#f427230b1114c03
 
 [[package]]
 name = "pearl-vim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "pearl-text",
  "rstest",

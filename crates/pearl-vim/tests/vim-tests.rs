@@ -49,6 +49,23 @@ fn given_normal_mode_when_dd_arrives_then_the_line_is_gone_and_in_the_register()
 }
 
 #[rstest]
+fn given_a_leading_quote_when_a_register_name_is_typed_then_the_host_can_see_it() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two");
+    press(&mut vim, &mut buffer, Key::escape());
+    press(&mut vim, &mut buffer, Key::ch('"'));
+    assert_eq!(
+        vim.named_register(),
+        None,
+        "the name itself is not a choice"
+    );
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    assert_eq!(vim.named_register(), Some('a'));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    assert_eq!(vim.named_register(), None, "the verb consumed the prefix");
+}
+
+#[rstest]
 fn given_marked_words_when_y_arrives_then_they_are_copied_and_the_mode_is_normal() {
     let mut vim = Vim::typing();
     let mut buffer = Buffer::new("one two three");

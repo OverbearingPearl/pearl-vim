@@ -97,6 +97,16 @@ impl Vim {
             _ => None,
         }
     }
+    /// The register a leading `"` has chosen but whose verb has not run yet.
+    /// A host with its own clipboard must leave the next paste key to this
+    /// register: a named put reads the editor's store, not the system's.
+    pub fn named_register(&self) -> Option<char> {
+        match self.pending {
+            Some(Pending::Named(name)) => Some(name),
+            _ => None,
+        }
+    }
+
     /// What each register holds, by the character `"` names it with. The
     /// unnamed register is `"`.
     pub fn registers(&self) -> &BTreeMap<char, Register> {

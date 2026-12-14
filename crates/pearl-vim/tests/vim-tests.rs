@@ -2414,3 +2414,32 @@ fn given_a_pattern_substitution_when_enter_arrives_then_every_match_is_written()
     press(&mut vim, &mut buffer, Key::enter());
     assert_eq!(buffer.text(), "a# b# c#", "the pattern replaced every run");
 }
+
+#[rstest]
+fn given_words_fed_from_outside_when_p_arrives_then_the_words_land_in_the_draft() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    vim.feed_words("hello ", false);
+    press(&mut vim, &mut buffer, Key::ch('p'));
+    assert_eq!(buffer.text(), "hello one two");
+}
+
+#[rstest]
+fn given_linewise_words_fed_from_outside_when_p_arrives_then_a_new_line_opens_below() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo");
+    buffer.set_caret(0);
+    vim.feed_words("zero", true);
+    press(&mut vim, &mut buffer, Key::ch('p'));
+    assert_eq!(buffer.text(), "one\nzero\ntwo");
+}
+
+#[rstest]
+fn given_words_fed_from_outside_when_p_arrives_then_the_register_keeps_them() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one");
+    vim.feed_words("hello", false);
+    press(&mut vim, &mut buffer, Key::ch('p'));
+    assert_eq!(register(&vim, '"'), Some("hello"));
+}

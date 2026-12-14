@@ -4,6 +4,27 @@
 use crate::*;
 
 impl Vim {
+    /// Put words from outside the editor into the unnamed register, so the
+    /// next `p` pastes them exactly as it would paste a `y` or a `d`. The
+    /// surface calls this for text it read off the system clipboard: the
+    /// editor keeps owning how a paste lands, and the host never has to know
+    /// what linewise means. A linewise feed without a trailing break gets
+    /// one, the same way a yank of whole lines does.
+    pub fn feed_words(&mut self, words: &str, linewise: bool) {
+        let mut text = words.to_string();
+        if linewise && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        self.registers.insert(
+            UNNAMED,
+            Register::Words {
+                text,
+                linewise,
+                block: false,
+            },
+        );
+    }
+
     /// Begin recording into a register. The keys start arriving with the next
     /// one, which is why the `q` that started this was not recorded.
     pub(crate) fn record(&mut self, name: char) -> Outcome {

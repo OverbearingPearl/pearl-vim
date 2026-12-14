@@ -25,6 +25,51 @@ impl Vim {
         );
     }
 
+    /// A delete replaces the unnamed words but not the last yank in 0.
+    /// Explicit names stay local to the editor; uppercase appends to lowercase.
+    pub(crate) fn store_words(
+        &mut self,
+        named: Option<char>,
+        verb: char,
+        text: String,
+        linewise: bool,
+        block: bool,
+    ) {
+        let name = named.unwrap_or(UNNAMED);
+        if name == '_' {
+            return;
+        }
+        let lower = name.to_ascii_lowercase();
+        if name.is_ascii_uppercase() {
+            if let Some(Register::Words {
+                text: old,
+                linewise: lines,
+                block: columns,
+            }) = self.registers.get_mut(&lower)
+            {
+                if (linewise || block || *columns) && !old.ends_with('\n') {
+                    old.push('\n');
+                }
+                old.push_str(&text);
+                *lines |= linewise;
+                *columns &= block;
+                if *lines && !old.ends_with('\n') {
+                    old.push('\n');
+                }
+                return;
+            }
+        }
+        let words = Register::Words {
+            text,
+            linewise,
+            block,
+        };
+        if name == UNNAMED && verb == 'y' {
+            self.registers.insert('0', words.clone());
+        }
+        self.registers.insert(lower, words);
+    }
+
     /// Begin recording into a register. The keys start arriving with the next
     /// one, which is why the `q` that started this was not recorded.
     pub(crate) fn record(&mut self, name: char) -> Outcome {
@@ -92,7 +137,9 @@ impl Vim {
     /// `3dw` deletes two words and not six. The replay goes through the same
     /// door a hand does, and is marked so its keys are not a new change.
     pub(crate) fn repeat_change(&mut self, buffer: &mut Buffer) -> Outcome {
+        self.change.clear();
         if self.last_change.is_empty() {
+            self.count = 0;
             return Outcome::Ignored;
         }
         let override_count = if self.count > 0 {
@@ -105,16 +152,24 @@ impl Vim {
         if override_count.is_some() {
             // The count sits at the front of the keys the change recorded.
             // Drop it so the new one is the only number the replay sees.
-            while matches!(
-                keys.first().map(|key| key.code),
-                Some(Code::Char('0'..='9'))
-            ) {
-                keys.remove(0);
+            let digits = |key: &Key| matches!(key.code, Code::Char('0'..='9'));
+            let leading = keys.iter().take_while(|key| digits(key)).count();
+            keys.drain(..leading);
+            // A register may precede the count: "a2p, not just 2"ap.
+            if keys.first() == Some(&Key::ch('"')) && keys.len() > 2 {
+                let count = keys[2..].iter().take_while(|key| digits(key)).count();
+                keys.drain(2..2 + count);
             }
         }
         self.repeating = true;
         if let Some(count) = override_count {
             self.count = count;
+            self.last_change = count
+                .to_string()
+                .chars()
+                .map(Key::ch)
+                .chain(keys.iter().copied())
+                .collect();
         }
         let outcome = self.replay(&keys, buffer);
         self.repeating = false;

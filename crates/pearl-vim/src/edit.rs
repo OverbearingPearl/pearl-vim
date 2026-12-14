@@ -132,14 +132,7 @@ impl Vim {
         let text = buffer.cut(at, end);
         buffer.set_caret(at);
         if !text.is_empty() {
-            self.registers.insert(
-                named.unwrap_or(UNNAMED),
-                Register::Words {
-                    text,
-                    linewise: false,
-                    block: false,
-                },
-            );
+            self.store_words(named, 'c', text, false, false);
         }
         self.mode = Mode::Insert;
         Outcome::Handled
@@ -274,6 +267,26 @@ impl Vim {
         Outcome::Handled
     }
 
+    /// `gJ` removes only breaks. Replace through the last break in one
+    /// edit so undo restores all the lines and the original caret.
+    pub(crate) fn join_raw(&mut self, buffer: &mut Buffer) -> Outcome {
+        let breaks = self.take_count().max(2) - 1;
+        let at = buffer.caret();
+        let mut chars = buffer.text().chars().skip(at);
+        let mut joined = String::new();
+        for _ in 0..breaks {
+            loop {
+                match chars.next() {
+                    Some('\n') => break,
+                    Some(c) => joined.push(c),
+                    None => return Outcome::Ignored,
+                }
+            }
+        }
+        buffer.set_mark(at + joined.chars().count() + breaks);
+        buffer.insert(&joined);
+        Outcome::Handled
+    }
     /// `J`: the next line joins this one, its indent gone and one space in its
     /// place, unless this line already ends in a space.
     pub(crate) fn join(&mut self, buffer: &mut Buffer) -> Outcome {
@@ -334,14 +347,7 @@ impl Vim {
     ) -> Outcome {
         let text = buffer.kill_to_end();
         if !text.is_empty() {
-            self.registers.insert(
-                named.unwrap_or(UNNAMED),
-                Register::Words {
-                    text,
-                    linewise: false,
-                    block: false,
-                },
-            );
+            self.store_words(named, 'd', text, false, false);
         }
         if then {
             self.mode = Mode::Insert;
@@ -357,22 +363,9 @@ impl Vim {
         named: Option<char>,
         motion: Motion,
     ) -> Outcome {
-        let times = self.take_count();
-        let mut outcome = Outcome::Ignored;
-        for _ in 0..times {
-            let chars: Vec<char> = buffer.text().chars().collect();
-            let caret = buffer.caret();
-            let to = motion.at(&chars, caret);
-            let span = (caret.min(to), caret.max(to));
-            if span.0 == span.1 {
-                break;
-            }
-            outcome = self.take_span(verb, buffer, named, &chars, span);
-            if verb == 'c' {
-                break;
-            }
-        }
-        outcome
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let span = motion.span(&chars, buffer.caret(), self.take_count(), verb == 'c');
+        self.take_span(verb, buffer, named, &chars, span)
     }
     /// The words a verb takes, between two boundaries already known. A
     /// motion hands us the caret and its end; a text object hands us the
@@ -399,14 +392,7 @@ impl Vim {
             buffer.clear_mark();
         }
         buffer.set_caret(from);
-        self.registers.insert(
-            named.unwrap_or(UNNAMED),
-            Register::Words {
-                text,
-                linewise: false,
-                block: false,
-            },
-        );
+        self.store_words(named, verb, text, false, false);
         if verb == 'c' {
             self.mode = Mode::Insert;
         }
@@ -440,26 +426,23 @@ impl Vim {
         inner: bool,
         object: char,
     ) -> Outcome {
-        let pair = PAIRS.iter().find(|(open, _)| *open == object);
-        if object != 'w' && object != 'p' && pair.is_none() {
-            return Outcome::Ignored;
-        }
-        let times = self.take_count();
+        let count = self.take_count();
         let mut outcome = Outcome::Ignored;
+        let times = if object == 'W' || verb == 'v' {
+            1
+        } else {
+            count
+        };
         for _ in 0..times {
             let chars: Vec<char> = buffer.text().chars().collect();
-            let caret = buffer.caret();
-            let span = if object == 'w' {
-                word_span(&chars, caret, inner)
-            } else if object == 'p' {
-                paragraph_span(&chars, caret, inner)
-            } else {
-                let (open, close) = pair.expect("a paired object");
-                paired_span(&chars, caret, *open, *close, inner)
-            };
-            let Some(span) = span else {
+            let Some(span) = object_span(&chars, buffer.caret(), object, inner, count) else {
                 break;
             };
+            if verb == 'v' {
+                buffer.set_caret(span.1);
+                buffer.set_mark(span.0);
+                return Outcome::Handled;
+            }
             outcome = self.take_span(verb, buffer, named, &chars, span);
             if matches!(outcome, Outcome::Ignored) || verb == 'c' {
                 break;
@@ -477,27 +460,7 @@ impl Vim {
     ) -> Outcome {
         // A count before a line verb takes that many lines, which is what
         // `3dd` means; a marked run is one action and ignores it.
-        let times = if self.mode == Mode::Normal {
-            self.take_count()
-        } else {
-            let _ = self.take_count();
-            1
-        };
-        let mut outcome = Outcome::Ignored;
-        for _ in 0..times {
-            outcome = self.take_line_once(verb, buffer, named);
-            if matches!(outcome, Outcome::Ignored) || self.mode != Mode::Normal {
-                break;
-            }
-        }
-        outcome
-    }
-    pub(crate) fn take_line_once(
-        &mut self,
-        verb: char,
-        buffer: &mut Buffer,
-        named: Option<char>,
-    ) -> Outcome {
+        let times = self.take_count();
         let range = if self.mode == Mode::VisualLine {
             self.marked_lines(buffer)
         } else if self.mode == Mode::Visual {
@@ -515,15 +478,7 @@ impl Vim {
         } else {
             buffer.selection()
         }
-        .unwrap_or_else(|| {
-            let (from, to) = buffer.line_range(buffer.caret());
-            let to = if to > from {
-                to
-            } else {
-                (from + 1).min(buffer.len_chars())
-            };
-            (from, to)
-        });
+        .unwrap_or_else(|| crate::put::lines(buffer, times));
         let (from, to) = range;
         if from == to {
             return Outcome::Ignored;
@@ -550,7 +505,11 @@ impl Vim {
             _ => return Outcome::Ignored,
         };
         if verb == 'y' {
-            buffer.clear_mark();
+            if self.mode == Mode::Normal {
+                buffer.clear_mark();
+            } else {
+                buffer.set_caret(from);
+            }
         }
         self.mode = if verb == 'c' {
             Mode::Insert
@@ -561,117 +520,40 @@ impl Vim {
         if linewise && !text.ends_with('\n') {
             text.push('\n');
         }
-        self.registers.insert(
-            named.unwrap_or(UNNAMED),
-            Register::Words {
-                text,
-                linewise,
-                block: false,
-            },
-        );
+        self.store_words(named, verb, text, linewise, false);
         Outcome::Handled
     }
-    /// `x` and `X` put what they erase where `p` can find it: vim's `x` fills
-    /// the unnamed register, and a `Delete` handed to the buffer would not.
-    pub(crate) fn take_character(&mut self, back: bool, buffer: &mut Buffer) {
-        let caret = buffer.caret();
-        let (from, to) = if back {
-            (caret.saturating_sub(1), caret)
-        } else {
-            (caret, (caret + 1).min(buffer.len_chars()))
-        };
-        let text: String = buffer.text().chars().skip(from).take(to - from).collect();
-        if !text.is_empty() {
-            self.registers.insert(
-                UNNAMED,
-                Register::Words {
-                    text,
-                    linewise: false,
-                    block: false,
-                },
-            );
-        }
-    }
-    /// `p` and `P`: the unnamed register's words, after the caret and before
-    /// it. A linewise register opens a line, which on the last line of the
-    /// buffer means a break of its own.
-    pub(crate) fn put(
+    /// Normal `x` and `X` stop at a line boundary even with a large count.
+    /// The cut itself supplies the register, in reading order either way.
+    pub(crate) fn erase(
         &mut self,
-        before: bool,
-        named: Option<char>,
         buffer: &mut Buffer,
+        named: Option<char>,
+        count: usize,
+        back: bool,
     ) -> Outcome {
-        let name = named.unwrap_or(UNNAMED);
-        let (text, linewise, block) = match self.registers.get(&name).cloned() {
-            // Vim plays a macro's register when it is pasted, and so does
-            // this: `"ap` and `@a` are the same thing to a hand.
-            Some(Register::Keys(_)) => return self.play(name, buffer),
-            Some(Register::Words {
-                text,
-                linewise,
-                block,
-            }) => (text, linewise, block),
-            None => return Outcome::Ignored,
+        let at = buffer.caret();
+        let chars = buffer.text().chars();
+        let (from, to) = if back {
+            let start = at.saturating_sub(count);
+            let width = chars
+                .skip(start)
+                .take(at - start)
+                .fold(0, |n, c| if c == '\n' { 0 } else { n + 1 });
+            (at - width, at)
+        } else {
+            let width = chars
+                .skip(at)
+                .take(count)
+                .take_while(|&c| c != '\n')
+                .count();
+            (at, at + width)
         };
-        if text.is_empty() {
+        if from == to {
             return Outcome::Ignored;
         }
-        if block {
-            return self.put_block(&text, before, buffer);
-        }
-        if linewise {
-            let (from, to) = buffer.line_range(buffer.caret());
-            if before {
-                buffer.set_caret(from);
-                buffer.insert(&text);
-            } else {
-                buffer.set_caret(to);
-                if to == buffer.len_chars() && !buffer.text().ends_with('\n') {
-                    buffer.insert(&format!("\n{text}"));
-                } else {
-                    buffer.insert(&text);
-                }
-            }
-        } else {
-            buffer.insert(&text);
-        }
-        self.leave_lines();
-        Outcome::Handled
-    }
-    /// Put a yanked block back: each stored row lands on its own line, at the
-    /// caret's column. A yank joined the columns with breaks, so splitting
-    /// the register text gives the rows in draft order. Lines past the end
-    /// of the draft are left alone rather than grown.
-    pub(crate) fn put_block(&mut self, text: &str, before: bool, buffer: &mut Buffer) -> Outcome {
-        let rows: Vec<&str> = text.split('\n').collect();
-        let chars: Vec<char> = buffer.text().chars().collect();
-        let (first_line, first_col) = line_column(&chars, buffer.caret());
-        // `P` writes one column earlier where there is room, without moving
-        // before the start of a line.
-        let column = if before {
-            first_col.saturating_sub(1)
-        } else {
-            first_col
-        };
-        let targets: Vec<(usize, &str)> = rows
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, row)| {
-                let (start, end) = line_bounds(&chars, first_line + offset)?;
-                Some(((start + column).min(end), *row))
-            })
-            .collect();
-        if targets.is_empty() {
-            return Outcome::Ignored;
-        }
-        // Descending, so a write on a lower line cannot move an upper one.
-        let mut caret = buffer.caret();
-        for (at, row) in targets.into_iter().rev() {
-            buffer.set_caret(at);
-            buffer.insert(row);
-            caret = at + row.chars().count();
-        }
-        buffer.set_caret(caret);
+        let text = buffer.cut(from, to);
+        self.store_words(named, 'd', text, false, false);
         Outcome::Handled
     }
     /// `d`, `c`, `y` and the case verbs over a rectangle. Columns are taken
@@ -684,11 +566,9 @@ impl Vim {
         buffer: &mut Buffer,
         named: Option<char>,
     ) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
         let Some((first_line, last_line, first_col, last_col)) = block_geometry(buffer) else {
             return Outcome::Ignored;
         };
-        let mut rows: Vec<String> = Vec::new();
         let mut caret = None;
         if matches!(verb, 'U' | 'u' | '~') {
             for line in (first_line..=last_line).rev() {
@@ -707,34 +587,14 @@ impl Vim {
                 turn_case_span(buffer, &chars, from, to, verb);
             }
         } else {
-            for line in (first_line..=last_line).rev() {
-                let Some((start, end)) = line_bounds(&chars, line) else {
-                    continue;
-                };
-                let from = (start + first_col).min(end);
-                let to = (start + last_col + 1).min(end);
-                if from >= to {
-                    continue;
-                }
-                caret = Some(from);
-                let piece = if verb == 'y' {
-                    chars[from..to].iter().collect::<String>()
-                } else {
-                    buffer.cut(from, to)
-                };
-                rows.push(piece);
+            let extent =
+                crate::put::Extent::Block(last_line - first_line + 1, last_col - first_col + 1);
+            let replacement = (verb != 'y').then_some("");
+            if let Some(Register::Words { text, .. }) =
+                crate::put::edit_rows(buffer, replacement, false, false, 1, Some(extent))
+            {
+                self.store_words(named, verb, text, false, true);
             }
-        }
-        rows.reverse();
-        if !matches!(verb, 'U' | 'u' | '~') {
-            self.registers.insert(
-                named.unwrap_or(UNNAMED),
-                Register::Words {
-                    text: rows.join("\n"),
-                    linewise: false,
-                    block: true,
-                },
-            );
         }
         self.mode = if verb == 'c' {
             Mode::Insert
@@ -788,19 +648,9 @@ impl Vim {
         c: char,
         buffer: &Buffer,
     ) -> Option<(usize, usize)> {
-        let motion = match c {
-            'w' => Motion::Word,
-            'b' => Motion::WordBack,
-            'e' => Motion::WordEnd,
-            '$' => Motion::LineEnd,
-            '^' => Motion::FirstNonBlank,
-            '0' => Motion::LineStart,
-            _ => return None,
-        };
+        let motion = Motion::target(c)?;
         let chars: Vec<char> = buffer.text().chars().collect();
-        let from = buffer.caret();
-        let to = motion.at(&chars, from);
-        Some((from.min(to), from.max(to)))
+        Some(motion.span(&chars, buffer.caret(), self.take_count(), false))
     }
     /// The span a `ys` text object covers: word, paragraph or a paired run.
     pub(crate) fn surround_object_span(
@@ -810,15 +660,7 @@ impl Vim {
         buffer: &Buffer,
     ) -> Option<(usize, usize)> {
         let chars: Vec<char> = buffer.text().chars().collect();
-        let caret = buffer.caret();
-        if object == 'w' {
-            word_span(&chars, caret, inner)
-        } else if object == 'p' {
-            paragraph_span(&chars, caret, inner)
-        } else {
-            let (open, close) = pair_for(object)?;
-            paired_span(&chars, caret, open, close, inner)
-        }
+        object_span(&chars, buffer.caret(), object, inner, self.take_count())
     }
     /// `ys`: put a pair of delimiters around a measured span. The closing
     /// half is written first so the opening one's position cannot move.
@@ -957,18 +799,9 @@ impl Vim {
     /// `gq` with a motion: the words between the caret and where the motion
     /// lands. A count repeats the motion the way an operator's does.
     pub(crate) fn reflow_motion(&mut self, buffer: &mut Buffer, motion: Motion) -> Outcome {
-        let times = self.take_count();
-        let mut outcome = Outcome::Ignored;
-        for _ in 0..times {
-            let chars: Vec<char> = buffer.text().chars().collect();
-            let caret = buffer.caret();
-            let to = motion.at(&chars, caret);
-            outcome = self.reflow_span(buffer, (caret.min(to), caret.max(to)));
-            if matches!(outcome, Outcome::Ignored) {
-                break;
-            }
-        }
-        outcome
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let span = motion.span(&chars, buffer.caret(), self.take_count(), false);
+        self.reflow_span(buffer, span)
     }
 
     /// `gq` with an object: `ip`/`ap` take the paragraph of non-blank lines,
@@ -980,24 +813,12 @@ impl Vim {
         inner: bool,
         object: char,
     ) -> Outcome {
-        let pair = PAIRS.iter().find(|(open, _)| *open == object);
-        if object != 'w' && object != 'p' && pair.is_none() {
-            return Outcome::Ignored;
-        }
-        let times = self.take_count();
+        let count = self.take_count();
         let mut outcome = Outcome::Ignored;
+        let times = if object == 'W' { 1 } else { count };
         for _ in 0..times {
             let chars: Vec<char> = buffer.text().chars().collect();
-            let caret = buffer.caret();
-            let span = if object == 'w' {
-                word_span(&chars, caret, inner)
-            } else if object == 'p' {
-                paragraph_span(&chars, caret, inner)
-            } else {
-                let (open, close) = pair.expect("a paired object");
-                paired_span(&chars, caret, *open, *close, inner)
-            };
-            let Some(span) = span else {
+            let Some(span) = object_span(&chars, buffer.caret(), object, inner, count) else {
                 break;
             };
             outcome = self.reflow_span(buffer, span);

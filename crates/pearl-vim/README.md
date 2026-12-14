@@ -3,7 +3,7 @@
 Normal, Insert and Visual, and the verbs a paragraph is written with, as a
 state machine.
 
-Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the common
+Not the whole of Vim: the text objects are `iw`/`aw`, `iW`/`aW`, `ip`/`ap` and the common
 pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`); tags are not
 here. `%` hops to the other half of a pair, `*`/`#` search the word under the
 caret, and `>>`/`<<` indent or outdent whole lines by four spaces. `:s/old/new`
@@ -16,12 +16,20 @@ that shape is what a person's hands remember.
 a command is meant for the host, because a macro that submits a task is a
 task nobody asked for.
 
-`Register` is an enum rather than a string because a vim register holds more
-than words: it holds keys too. Words remember whether they came from whole
-lines, which is the difference `p` acts on -- `yy` then `p` opens a line and
-a marked run then `p` goes in at the caret. Keys are a macro, and pasting one
-plays it. `"` names the register a verb writes to or pastes from; `"` alone
-is the unnamed one.
+`p` puts words after the caret and `P` before it. Whole lines go below or
+above the current line. Over a visual mark both replace the selection: `p`
+keeps the displaced text in the unnamed register, `P` keeps the source.
+A count puts several copies in one undo step. Repeated text is limited to
+64 MiB; a single copy has no such limit.
+
+`"a` names a register, `"A` appends to it and `"_` discards the cut. Named
+writes leave the unnamed register alone. `"0` keeps the latest unnamed yank
+across cuts. Pasting a macro plays its keys.
+
+In Insert, `C-c`, `C-x` and `C-v` copy a selection, cut it and paste. The
+shifted chords also work in Normal and Visual, leaving Normal `C-v` and
+`C-x` for block selection and decrement. The host supplies clipboard text
+through `feed_words` and reads the unnamed register for copy and cut.
 
 The buffer it edits is `pearl-text`'s; the terminal that shows it belongs to
 whoever drives this crate. The editor names what the caret means:
@@ -60,9 +68,20 @@ the marked columns. `gv` marks the last selection again, keeping both ends
 and whether it was characters, lines or a block, so an escape or an operator
 that consumed the mark does not make the hand select it twice.
 A block `y` keeps its columns in the register with breaks between the rows;
-`p` puts them back one row at a time from the caret's column, and leaves rows
+`p` puts them back after the caret column, `P` before it. Both leave rows
 past the end of the draft alone. A word or a line register still pastes as
 one run of text.
+In character Visual mode, `i` and `a` select text objects: `viw` marks a word,
+`vaW` includes adjacent blanks, and `vi)` marks the inside of parentheses.
+Either half of a pair names it. On a selection, `U`, `u` and `~` change case
+and `x` deletes the selection.
+
+`W`, `B` and `E` move to the next start, previous start and end of a WORD:
+only whitespace separates WORDs, so `a.b` is one. Operators take these motions
+and `h`, `l` and `0` too. Counts multiply: `2d2W` cuts four WORDs into one
+register entry. `cW` leaves the following blanks and `dE` includes the last
+character. `d0` deletes back to the start of the line.
+
 `gU`, `gu` and `g~` change case over a motion, a text object, a whole line
 (`gUU`) or the current mark. They rewrite the span without killing it: no
 register is touched and no insert begins.

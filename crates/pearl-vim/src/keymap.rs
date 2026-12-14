@@ -6,6 +6,9 @@ use pearl_text::{Code, Command, Encoding, Key, KeyMap, Unreachable};
 pub fn insert() -> KeyMap {
     let mut map = KeyMap::new();
     for (key, command) in [
+        (Key::ch('c').ctrl(), Command::CopySelection),
+        (Key::ch('x').ctrl(), Command::KillSelection),
+        (Key::ch('v').ctrl(), Command::Yank),
         (Key::new(Code::Backspace), Command::Backspace),
         (Key::new(Code::Delete), Command::Delete),
         (Key::new(Code::Left), Command::Left),
@@ -18,7 +21,13 @@ pub fn insert() -> KeyMap {
     ] {
         map = map.bind(key, command);
     }
-    map
+    clipboard(map)
+}
+
+fn clipboard(map: KeyMap) -> KeyMap {
+    map.bind(Key::ch('c').ctrl().shift(), Command::CopySelection)
+        .bind(Key::ch('x').ctrl().shift(), Command::KillSelection)
+        .bind(Key::ch('v').ctrl().shift(), Command::PasteBefore)
 }
 
 /// Normal mode: the motions, the operators, the modes, undo and redo.
@@ -50,7 +59,7 @@ pub fn normal() -> KeyMap {
     ] {
         map = map.bind(key, command);
     }
-    map
+    clipboard(map)
 }
 
 /// The bindings this editor's table carries that the terminal cannot deliver
@@ -82,6 +91,10 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "the next and last word, a word back, the line's start, end and first letter",
         ),
         (
+            "W|B|E",
+            "next WORD, previous WORD, end of WORD; punctuation stays with the letters",
+        ),
+        (
             "f|F|t|T",
             "find a character on this line, on it or just before it",
         ),
@@ -108,8 +121,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "walk back and forward through jumps; Tab is C-i in Normal",
         ),
         (
-            "i|a + w|p|\"|'|(|[|{",
-            "the word, paragraph or pair under the caret, inside or with it",
+            "i|a + w|W|p|\"|'|(|[|{",
+            "inner or around a word, WORD, paragraph or pair, after a verb or in Visual",
         ),
         (
             "ys + object + pair",
@@ -129,6 +142,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "add to or take from the number at the caret; a count is the amount",
         ),
         ("J", "join the next line onto this one"),
+        ("gJ", "join lines without adding or removing spaces"),
         ("r{char}", "replace the character under the caret"),
         (
             "R",
@@ -148,10 +162,23 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "put words back after and before the caret, or a yanked block in columns",
         ),
         ("\"a-z", "copy into a register, and paste from it again"),
+        (
+            "C-c|C-x|C-v",
+            "in Insert, copy, cut or paste the unnamed register",
+        ),
+        (
+            "C-S-c|C-S-x|C-S-v",
+            "copy, cut or paste without replacing the source",
+        ),
         ("q{reg}", "record the keys that follow into a register"),
         ("@{reg}|@@", "play a register, and the one played last"),
         ("v", "pick the words a motion crosses"),
         ("V", "mark whole lines"),
+        (
+            "U|u|~|x",
+            "in Visual, upper, lower, toggle case or delete the mark",
+        ),
+        ("dh|dl|d0", "erase left, right or back to the line's start"),
         (
             "C-v",
             "mark a rectangle; o swaps its corners, I/A write on every line",

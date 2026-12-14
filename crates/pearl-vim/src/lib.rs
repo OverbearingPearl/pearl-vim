@@ -1,7 +1,7 @@
 //! vim --- Normal, Insert and Visual, and the verbs a paragraph is written
 //! with, as a state machine.
 //!
-//! Not the whole of Vim: the text objects are `iw`/`aw`, `ip`/`ap` and the
+//! The supported text objects are `iw`/`aw`, `iW`/`aW`, `ip`/`ap` and the
 //! common pairs (`i"`/`a"`, `i(`/`a(`, and the same for `'`, `[` and `{`);
 //! tags are not here. `%` hops to the other half of a pair, `*`/`#` search
 //! the word under the caret, and `>>`/`<<` indent whole lines. `C-v` marks a
@@ -26,7 +26,7 @@
 //!
 //! A register holds words and says whether they came from whole lines,
 //! because the two paste differently: `yy` then `p` opens a line, and `v`
-//! then `y` then `p` puts the words in at the caret. `"` names the register a
+//! then `y` then `p` puts the words after the caret. `"` names the register a
 //! verb writes to or pastes from; the unnamed one is `"`.
 //!
 //! `cursor_shape()` says whether the caret covers a character (Normal and
@@ -42,6 +42,7 @@ mod dispatch;
 mod edit;
 mod keymap;
 mod motion;
+mod put;
 mod query;
 mod register;
 mod state;
@@ -253,7 +254,11 @@ impl Register {
 enum Pending {
     /// `g`, `d`, `c` or `y`, waiting for the key that completes it. `named`
     /// is the register a leading `"a` chose, kept for the second key.
-    Prefix { key: char, named: Option<char> },
+    Prefix {
+        key: char,
+        named: Option<char>,
+        multiplier: usize,
+    },
     /// `f`, `F`, `t` or `T`, waiting for the character to look for.
     Find { backwards: bool, till: bool },
     /// `m`, waiting for the name of the mark to plant.
@@ -328,6 +333,8 @@ pub struct Vim {
     /// The keys of the last change, which `.` plays back. A change is what
     /// wrote to the buffer, not a motion, a host command, or `.` itself.
     last_change: Vec<Key>,
+    /// Relative extent replaced by a visual put, for `.` at another caret.
+    last_put: Option<put::Extent>,
     /// The keys of the change being made: digits waiting for a verb, a prefix
     /// waiting for its target, or an insert session waiting for its escape.
     change: Vec<Key>,

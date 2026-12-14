@@ -13,6 +13,7 @@ impl Vim {
     pub fn typing() -> Self {
         Self {
             mode: Mode::Insert,
+            last_put: None,
             pending: None,
             registers: BTreeMap::new(),
             recording: None,
@@ -48,6 +49,7 @@ impl Vim {
     pub fn starting_in(mode: Mode) -> Self {
         Self {
             mode,
+            last_put: None,
             pending: None,
             registers: BTreeMap::new(),
             recording: None,

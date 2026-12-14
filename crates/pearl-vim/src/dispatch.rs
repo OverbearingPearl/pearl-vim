@@ -22,16 +22,24 @@ impl Vim {
                 && key.code == Code::Char('.'));
         let before = (!direct).then(|| buffer.text().to_string());
         let from_insert = matches!(self.mode, Mode::Insert | Mode::Replace);
+        let extent = if !direct && matches!(map.on(key), Some(Command::Yank | Command::PasteBefore))
+        {
+            self.put_extent(buffer)
+        } else {
+            None
+        };
         let outcome = self.handle_one(key, buffer, map);
         if let Some(before) = before {
             self.track(key, &before, from_insert, buffer, map, &outcome);
+            if extent.is_some() && self.mode == Mode::Normal && buffer.text() != before {
+                self.last_put = extent;
+            }
         }
         // The bar in Insert may stand after the last word. A block covers a
         // character, so in Normal a motion that reached a break or the end of
         // the draft is brought back onto the last character of its line.
         if self.mode == Mode::Normal {
-            let chars: Vec<char> = buffer.text().chars().collect();
-            let held = hold_on_line(&chars, buffer.caret());
+            let held = hold_on_line(buffer.text(), buffer.caret());
             if held != buffer.caret() {
                 let mark = buffer.mark();
                 buffer.set_caret(held);
@@ -60,6 +68,19 @@ impl Vim {
         {
             self.change.clear();
             return;
+        }
+        // A draft can start in Insert without a recorded mode key. Replay
+        // its edits in Insert too, or Ctrl-v would start a rectangle.
+        if from_insert && self.mode == Mode::Insert {
+            if map.on(key) == Some(Command::CopySelection) {
+                return;
+            }
+            if self.change.is_empty() {
+                if buffer.text() == before {
+                    return;
+                }
+                self.change.push(Key::ch('i'));
+            }
         }
         self.change.push(key);
         if from_insert {
@@ -91,6 +112,7 @@ impl Vim {
     /// Keep the keys just tracked as the change `.` will repeat.
     pub(crate) fn commit(&mut self) {
         if !self.change.is_empty() {
+            self.last_put = None;
             self.last_change = std::mem::take(&mut self.change);
         }
     }
@@ -118,7 +140,11 @@ impl Vim {
             }
         }
         if let Some(pending) = self.pending.take() {
-            return self.resume(pending, key, buffer, map);
+            let outcome = self.resume(pending, key, buffer, map);
+            if self.pending.is_none() {
+                self.count = 0;
+            }
+            return outcome;
         }
         if self.mode == Mode::Insert {
             if key.code == Code::Escape {
@@ -139,14 +165,19 @@ impl Vim {
         if self.mode == Mode::Replace {
             return self.replace_key(key, buffer, map);
         }
-        if let Code::Char(digit @ '0'..='9') = key.code {
-            if !key.ctrl && !key.alt && (digit != '0' || self.count > 0) {
-                let value = digit.to_digit(10).unwrap_or(0);
-                self.count = self.count.saturating_mul(10).saturating_add(value as usize);
-                return Outcome::Handled;
-            }
-        }
         self.command(key, buffer, map, None)
+    }
+
+    fn count_digit(&mut self, key: Key) -> bool {
+        let Code::Char(digit @ '0'..='9') = key.code else {
+            return false;
+        };
+        if key.ctrl || key.alt || (digit == '0' && self.count == 0) {
+            return false;
+        }
+        let value = digit.to_digit(10).unwrap_or(0);
+        self.count = self.count.saturating_mul(10).saturating_add(value as usize);
+        true
     }
     /// The number typed before a command, and clear it. Nothing typed is one.
     pub(crate) fn take_count(&mut self) -> usize {
@@ -181,7 +212,11 @@ impl Vim {
                     Outcome::Ignored
                 }
             },
-            Pending::Prefix { key: prefix, named } => self.finish(prefix, named, key, buffer),
+            Pending::Prefix {
+                key: prefix,
+                named,
+                multiplier,
+            } => self.finish(prefix, named, multiplier, key, buffer),
             Pending::Object { verb, named, inner } => match key.code {
                 Code::Char(object) if !key.ctrl && !key.alt => {
                     if verb == 'q' {
@@ -355,6 +390,20 @@ impl Vim {
         map: &KeyMap,
         named: Option<char>,
     ) -> Outcome {
+        if self.count_digit(key) {
+            self.pending = named.map(Pending::Named);
+            return Outcome::Handled;
+        }
+        // A line mark must still span whole lines when a clipboard key runs.
+        if let Some(
+            command @ (Command::CopySelection
+            | Command::KillSelection
+            | Command::Yank
+            | Command::PasteBefore),
+        ) = map.on(key)
+        {
+            return self.run(command, buffer, named);
+        }
         // `C-v` is vim's block mark. It is caught before the table because
         // the buffer's key map has no name for a rectangle.
         if key.ctrl && !key.alt && key.code == Code::Char('v') {
@@ -425,6 +474,24 @@ impl Vim {
                 self.pending = Some(Pending::Jump { line: true });
                 return Outcome::Handled;
             }
+            if let Code::Char(c) = key.code {
+                if self.mode == Mode::Visual && matches!(c, 'i' | 'a') {
+                    self.pending = Some(Pending::Object {
+                        verb: 'v',
+                        named,
+                        inner: c == 'i',
+                    });
+                    return Outcome::Handled;
+                }
+                if self.mode != Mode::Normal && matches!(c, 'U' | 'u' | '~' | 'x') {
+                    let verb = if c == 'x' { 'd' } else { c };
+                    return if self.mode == Mode::VisualBlock {
+                        self.take_block(verb, buffer, named)
+                    } else {
+                        self.take_line(verb, buffer, named)
+                    };
+                }
+            }
             if let Code::Char(prefix @ ('g' | 'd' | 'c' | 'y' | '>' | '<')) = key.code {
                 if self.mode == Mode::VisualBlock && matches!(prefix, 'd' | 'c' | 'y') {
                     return self.take_block(prefix, buffer, named);
@@ -435,8 +502,7 @@ impl Vim {
                 if matches!(prefix, '>' | '<') && self.mode != Mode::Normal {
                     return self.shift_lines(prefix, buffer);
                 }
-                self.pending = Some(Pending::Prefix { key: prefix, named });
-                return Outcome::Handled;
+                return self.begin_prefix(prefix, named);
             }
         }
         // A line mark puts the anchor and the caret at the ends of the lines,
@@ -473,23 +539,37 @@ impl Vim {
         }
         Outcome::Ignored
     }
+    fn begin_prefix(&mut self, key: char, named: Option<char>) -> Outcome {
+        let multiplier = self.take_count();
+        self.pending = Some(Pending::Prefix {
+            key,
+            named,
+            multiplier,
+        });
+        Outcome::Handled
+    }
+
     /// The second key of a sequence.
     pub(crate) fn finish(
         &mut self,
         prefix: char,
         named: Option<char>,
+        multiplier: usize,
         key: Key,
         buffer: &mut Buffer,
     ) -> Outcome {
-        // `d3w`: a number between the verb and its target is the verb's own
-        // count, so the sequence keeps waiting for the target.
-        if let Code::Char(digit @ '0'..='9') = key.code {
-            if !key.ctrl && !key.alt {
-                let value = digit.to_digit(10).unwrap_or(0);
-                self.count = self.count.saturating_mul(10).saturating_add(value as usize);
-                self.pending = Some(Pending::Prefix { key: prefix, named });
-                return Outcome::Handled;
-            }
+        // 2d3w is six words, not twenty-three. A leading zero is a motion.
+        if self.count_digit(key) {
+            self.pending = Some(Pending::Prefix {
+                key: prefix,
+                named,
+                multiplier,
+            });
+            return Outcome::Handled;
+        }
+        let count = multiplier.saturating_mul(self.take_count());
+        if count > 1 {
+            self.count = count;
         }
         match (prefix, key.code) {
             ('y', Code::Char('s')) => {
@@ -510,12 +590,12 @@ impl Vim {
                 Outcome::Handled
             }
             ('g', Code::Char('v')) => self.reselect(buffer),
+            ('g', Code::Char('J')) if self.mode == Mode::Normal && !key.ctrl && !key.alt => {
+                self.join_raw(buffer)
+            }
             // `gq`: a reflow operator. The next key is its target -- another
             // `q` for this line, an object, or a motion.
-            ('g', Code::Char('q')) => {
-                self.pending = Some(Pending::Prefix { key: 'q', named });
-                Outcome::Handled
-            }
+            ('g', Code::Char('q')) => self.begin_prefix('q', named),
             ('q', Code::Char('q')) => self.reflow_lines(buffer),
             ('q', Code::Char(c @ ('i' | 'a'))) => {
                 self.pending = Some(Pending::Object {
@@ -526,17 +606,7 @@ impl Vim {
                 Outcome::Handled
             }
             ('q', Code::Char(c)) => {
-                let motion = match c {
-                    'w' => Some(Motion::Word),
-                    'b' => Some(Motion::WordBack),
-                    'e' => Some(Motion::WordEnd),
-                    '$' => Some(Motion::LineEnd),
-                    '^' => Some(Motion::FirstNonBlank),
-                    '0' => Some(Motion::LineStart),
-                    '{' => Some(Motion::ParagraphBackward),
-                    '}' => Some(Motion::ParagraphForward),
-                    _ => None,
-                };
+                let motion = Motion::target(c);
                 match motion {
                     Some(motion) => self.reflow_motion(buffer, motion),
                     None => Outcome::Ignored,
@@ -550,8 +620,7 @@ impl Vim {
                 } else if self.mode != Mode::Normal {
                     self.take_line(c, buffer, named)
                 } else {
-                    self.pending = Some(Pending::Prefix { key: c, named });
-                    Outcome::Handled
+                    self.begin_prefix(c, named)
                 }
             }
             (prefix @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) if c == prefix => {
@@ -569,21 +638,7 @@ impl Vim {
                 Outcome::Handled
             }
             (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) => {
-                let motion = match c {
-                    'w' => Some(if verb == 'c' {
-                        Motion::ChangeWord
-                    } else {
-                        Motion::Word
-                    }),
-                    'b' => Some(Motion::WordBack),
-                    'e' => Some(Motion::WordEnd),
-                    '$' => Some(Motion::LineEnd),
-                    '^' => Some(Motion::FirstNonBlank),
-                    '0' => Some(Motion::LineStart),
-                    '{' => Some(Motion::ParagraphBackward),
-                    '}' => Some(Motion::ParagraphForward),
-                    _ => None,
-                };
+                let motion = Motion::target(c);
                 match motion {
                     Some(motion) => self.take_motion(verb, buffer, named, motion),
                     None if self.mode == Mode::Visual => self.take_line(verb, buffer, named),
@@ -624,13 +679,8 @@ impl Vim {
             return Some(self.search_word(c == '#', buffer));
         }
         let motion = match c {
-            'w' => Some(Motion::Word),
-            'b' => Some(Motion::WordBack),
-            'e' => Some(Motion::WordEnd),
-            '^' => Some(Motion::FirstNonBlank),
-            '{' => Some(Motion::ParagraphBackward),
-            '}' => Some(Motion::ParagraphForward),
-            _ => None,
+            'h' | 'l' | '0' | '$' => None, // supplied by the host's table
+            _ => Motion::target(c),
         };
         if matches!(c, '{' | '}') && self.mode == Mode::Normal {
             self.push_jump(buffer.caret());
@@ -643,9 +693,16 @@ impl Vim {
             // yet, and `v` then `w` is what gives it one.
             let mark = buffer.mark();
             let mut at = buffer.caret();
+            let chars: Vec<char> = buffer.text().chars().collect();
             for _ in 0..times {
-                let chars: Vec<char> = buffer.text().chars().collect();
-                at = motion.at(&chars, at);
+                let next = motion.at(&chars, at);
+                if next == at {
+                    break;
+                }
+                at = next;
+            }
+            if self.mode == Mode::Visual && matches!(motion, Motion::WordEnd | Motion::BigWordEnd) {
+                at = (at + 1).min(chars.len());
             }
             buffer.set_caret(at);
             if let Some(mark) = mark {
@@ -676,16 +733,25 @@ impl Vim {
             _ => return None,
         })
     }
-    /// A count repeats the command. It is vim's multiplication arranged the
-    /// simple way: `3x` is `x` three times, and `3dd` is `dd` three times,
-    /// which is what a count before a whole-line verb means anyway.
+    /// A counted deletion is one cut and one register entry. Other table
+    /// commands run once for each repetition.
     pub(crate) fn run(
         &mut self,
         command: Command,
         buffer: &mut Buffer,
         named: Option<char>,
     ) -> Outcome {
+        if matches!(command, Command::Yank | Command::PasteBefore) {
+            return self.put(command == Command::PasteBefore, named, buffer);
+        }
         let times = self.take_count();
+        if self.mode == Mode::Normal && !buffer.has_mark() {
+            match command {
+                Command::Delete => return self.erase(buffer, named, times, false),
+                Command::Backspace => return self.erase(buffer, named, times, true),
+                _ => {}
+            }
+        }
         let mut outcome = Outcome::Ignored;
         for _ in 0..times {
             outcome = self.run_once(command, buffer, named);
@@ -793,16 +859,9 @@ impl Vim {
                 }
                 Outcome::Handled
             }
-            Command::Delete => {
-                self.take_character(false, buffer);
-                pearl_text::execute(command, buffer, &mut self.ring).unwrap_or(Outcome::Ignored)
+            Command::CopySelection | Command::KillSelection => {
+                self.clipboard_selection(command, buffer, named)
             }
-            Command::Backspace => {
-                self.take_character(true, buffer);
-                pearl_text::execute(command, buffer, &mut self.ring).unwrap_or(Outcome::Ignored)
-            }
-            Command::Yank => self.put(false, named, buffer),
-            Command::PasteBefore => self.put(true, named, buffer),
             Command::KillLine => self.take_line('d', buffer, named),
             Command::CopyLine => self.take_line('y', buffer, named),
             Command::ChangeLine => self.take_line('c', buffer, named),

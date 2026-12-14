@@ -142,11 +142,74 @@ pub(crate) fn paired_span(
     })
 }
 
+/// The same object can be marked, edited, reflowed or surrounded.
+pub(crate) fn object_span(
+    chars: &[char],
+    caret: usize,
+    object: char,
+    inner: bool,
+    count: usize,
+) -> Option<(usize, usize)> {
+    match object {
+        'w' => word_span(chars, caret, inner),
+        'W' => big_word_span(chars, caret, inner, count),
+        'p' => paragraph_span(chars, caret, inner),
+        _ => {
+            let (open, close) = pair_for(object)?;
+            paired_span(chars, caret, open, close, inner)
+        }
+    }
+}
+
 /// The word under the caret. `iw` is just that run of characters. `aw`
 /// takes one blank with it: the one after when there is one, otherwise the
 /// one before. On a blank the object is that run of blanks, which is what
 /// vim's `iw` does too.
 pub(crate) fn word_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)> {
+    run_span(chars, caret, inner, class)
+}
+
+pub(crate) fn big_class(c: char) -> u8 {
+    u8::from(!c.is_whitespace())
+}
+
+/// Inner WORDs count intervening blanks as a run; around WORDs include
+/// the blanks with the preceding run instead.
+pub(crate) fn big_word_span(
+    chars: &[char],
+    caret: usize,
+    inner: bool,
+    count: usize,
+) -> Option<(usize, usize)> {
+    let (mut from, mut to) = run_span(chars, caret, true, big_class)?;
+    let starts_blank = chars[caret].is_whitespace();
+    let mut runs = if inner {
+        count
+    } else {
+        count.saturating_mul(2)
+    };
+    while runs > 1 && to < chars.len() && chars[to] != '\n' {
+        let blank = chars[to].is_whitespace();
+        while to < chars.len() && chars[to] != '\n' && chars[to].is_whitespace() == blank {
+            to += 1;
+        }
+        runs -= 1;
+    }
+    // No trailing blanks on this line: use the ones before the WORD.
+    if !inner && !starts_blank && runs == 2 {
+        while from > 0 && chars[from - 1] != '\n' && chars[from - 1].is_whitespace() {
+            from -= 1;
+        }
+    }
+    Some((from, to))
+}
+
+fn run_span(
+    chars: &[char],
+    caret: usize,
+    inner: bool,
+    class: fn(char) -> u8,
+) -> Option<(usize, usize)> {
     let len = chars.len();
     let at = caret.min(len);
     if at >= len {
@@ -404,10 +467,11 @@ pub(crate) fn line_end(chars: &[char], from: usize) -> usize {
 /// reached a break or the end of the draft is pulled back to the last
 /// character. An empty line has no character to cover, so its caret stays
 /// where the break is.
-pub(crate) fn hold_on_line(chars: &[char], at: usize) -> usize {
-    let at = at.min(chars.len());
-    let start = line_start(chars, at);
-    let end = line_end(chars, at);
-    let last = if end > start { end - 1 } else { start };
-    at.min(last).max(start)
+pub(crate) fn hold_on_line(text: &str, at: usize) -> usize {
+    let mut chars = text.chars();
+    if at > 0 && chars.nth(at - 1) != Some('\n') && matches!(chars.next(), None | Some('\n')) {
+        at - 1
+    } else {
+        at
+    }
 }

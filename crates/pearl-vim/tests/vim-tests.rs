@@ -238,7 +238,7 @@ fn given_marked_words_when_they_are_put_back_then_they_go_in_at_the_caret_as_wor
     buffer.set_caret(0);
     keys(&mut vim, &mut buffer, "vlly");
     assert_eq!(register(&vim, '"'), Some("on"));
-    keys(&mut vim, &mut buffer, "p");
+    keys(&mut vim, &mut buffer, "P");
     assert_eq!(
         buffer.text(),
         "onone",
@@ -256,7 +256,7 @@ fn given_a_line_that_was_copied_when_capital_p_arrives_then_it_opens_above_the_l
 }
 
 #[rstest]
-fn given_a_character_that_was_erased_when_p_arrives_then_the_unnamed_register_holds_it() {
+fn given_a_character_that_was_erased_when_capital_p_arrives_then_the_unnamed_register_holds_it() {
     let mut vim = Vim::starting_in(Mode::Normal);
     let mut buffer = Buffer::new("one");
     buffer.set_caret(0);
@@ -267,11 +267,11 @@ fn given_a_character_that_was_erased_when_p_arrives_then_the_unnamed_register_ho
         Some("o"),
         "a motion's kill did not reach the unnamed register"
     );
-    keys(&mut vim, &mut buffer, "p");
+    keys(&mut vim, &mut buffer, "P");
     assert_eq!(
         buffer.text(),
         "one",
-        "p did not put the erased character back"
+        "P did not put the erased character back"
     );
 }
 
@@ -370,6 +370,67 @@ fn given_a_number_before_x_when_it_arrives_then_that_many_characters_go() {
     buffer.first();
     keys(&mut vim, &mut buffer, "3x");
     assert_eq!(buffer.text(), "def", "3x did not take three characters");
+    assert_eq!(register(&vim, '"'), Some("abc"));
+}
+
+#[rstest]
+fn given_a_counted_deletion_when_undo_arrives_then_the_whole_span_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a猫βc");
+    buffer.set_caret(1);
+    keys(&mut vim, &mut buffer, "2x");
+    keys(&mut vim, &mut buffer, "u");
+    assert_eq!(buffer.text(), "a猫βc");
+    assert_eq!(buffer.caret(), 1);
+}
+
+#[rstest]
+#[case("9x", 2, "a\n\nb", "猫β")]
+#[case("9X", 3, "a\nβ\nb", "猫")]
+fn given_a_short_line_when_deleting_past_it_then_both_breaks_stay(
+    #[case] command: &str,
+    #[case] at: usize,
+    #[case] expected: &str,
+    #[case] taken: &str,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a\n猫β\nb");
+    buffer.set_caret(at);
+    keys(&mut vim, &mut buffer, command);
+    assert_eq!(buffer.text(), expected);
+    assert_eq!(register(&vim, '"'), Some(taken));
+    assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_indented_lines_when_gj_arrives_then_only_the_break_goes() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("茶 \n\t cup\nmore");
+    buffer.first();
+    keys(&mut vim, &mut buffer, "gJ");
+    assert_eq!(buffer.text(), "茶 \t cup\nmore");
+    assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_three_lines_when_counted_gj_arrives_then_the_caret_marks_the_last_join() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("abc\n猫\nz\nmore");
+    buffer.set_caret(1);
+    keys(&mut vim, &mut buffer, "3gJ");
+    assert_eq!(buffer.text(), "abc猫z\nmore");
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_a_counted_raw_join_when_undo_arrives_then_every_break_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a\n\nb");
+    buffer.first();
+    keys(&mut vim, &mut buffer, "3gJ");
+    assert_eq!(buffer.text(), "ab");
+    keys(&mut vim, &mut buffer, "u");
+    assert_eq!(buffer.text(), "a\n\nb");
 }
 
 #[rstest]
@@ -1684,7 +1745,7 @@ fn given_a_block_when_the_case_verb_arrives_then_only_its_columns_turn() {
 }
 
 #[rstest]
-fn given_a_yanked_block_when_p_arrives_then_its_columns_land_at_the_caret() {
+fn given_a_yanked_block_when_capital_p_arrives_then_its_columns_land_at_the_caret() {
     let mut vim = Vim::starting_in(Mode::Normal);
     let mut buffer = Buffer::new("one\ntwo\nthree");
     buffer.set_caret(0);
@@ -1693,7 +1754,7 @@ fn given_a_yanked_block_when_p_arrives_then_its_columns_land_at_the_caret() {
     press(&mut vim, &mut buffer, Key::ch('y'));
     // Paste the two columns starting at the second line's first column.
     buffer.set_caret(4); // 't' of two, column 0
-    press(&mut vim, &mut buffer, Key::ch('p'));
+    press(&mut vim, &mut buffer, Key::ch('P'));
     assert_eq!(buffer.text(), "one\notwo\ntthree");
 }
 
@@ -2433,12 +2494,12 @@ fn given_a_pattern_substitution_when_enter_arrives_then_every_match_is_written()
 }
 
 #[rstest]
-fn given_words_fed_from_outside_when_p_arrives_then_the_words_land_in_the_draft() {
+fn given_words_fed_from_outside_when_capital_p_arrives_then_the_words_land_in_the_draft() {
     let mut vim = Vim::starting_in(Mode::Normal);
     let mut buffer = Buffer::new("one two");
     buffer.set_caret(0);
     vim.feed_words("hello ", false);
-    press(&mut vim, &mut buffer, Key::ch('p'));
+    press(&mut vim, &mut buffer, Key::ch('P'));
     assert_eq!(buffer.text(), "hello one two");
 }
 
@@ -2459,4 +2520,132 @@ fn given_words_fed_from_outside_when_p_arrives_then_the_register_keeps_them() {
     vim.feed_words("hello", false);
     press(&mut vim, &mut buffer, Key::ch('p'));
     assert_eq!(register(&vim, '"'), Some("hello"));
+}
+
+#[rstest]
+#[case("2W", 0, 10)]
+#[case("B", 8, 6)]
+#[case("2E", 0, 8)]
+fn given_punctuation_when_moving_by_big_words_then_only_blanks_separate_them(
+    #[case] motion: &str,
+    #[case] start: usize,
+    #[case] target: usize,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("ab.cd ef! gh ij kl");
+    buffer.set_caret(start);
+    keys(&mut vim, &mut buffer, motion);
+    assert_eq!(buffer.caret(), target);
+}
+
+#[rstest]
+#[case("2d2W", "kl", "ab.cd ef! gh ij ", Mode::Normal)]
+#[case("c2W", " gh ij kl", "ab.cd ef!", Mode::Insert)]
+#[case("dE", " ef! gh ij kl", "ab.cd", Mode::Normal)]
+#[case("y2aW", "ab.cd ef! gh ij kl", "ab.cd ef! ", Mode::Normal)]
+fn given_big_words_when_an_operator_takes_them_then_one_span_reaches_the_register(
+    #[case] action: &str,
+    #[case] left: &str,
+    #[case] taken: &str,
+    #[case] mode: Mode,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("ab.cd ef! gh ij kl");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, action);
+    assert_eq!(buffer.text(), left);
+    assert_eq!(register(&vim, '"'), Some(taken));
+    assert_eq!(vim.mode(), mode);
+}
+
+#[rstest]
+#[case("d0", "cd ef!")]
+#[case("2dh", "acd ef!")]
+#[case("d2l", "ab. ef!")]
+fn given_a_midline_caret_when_deleting_horizontally_then_only_the_crossed_text_goes(
+    #[case] action: &str,
+    #[case] left: &str,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("ab.cd ef!");
+    buffer.set_caret(3);
+    keys(&mut vim, &mut buffer, action);
+    assert_eq!(buffer.text(), left);
+}
+
+#[rstest]
+#[case("iw", 3, 5)]
+#[case("iW", 1, 7)]
+#[case("aW", 1, 8)]
+#[case("i)", 3, 5)]
+#[case("a(", 2, 6)]
+fn given_a_character_mark_when_an_object_arrives_then_it_is_selected(
+    #[case] object: &str,
+    #[case] from: usize,
+    #[case] to: usize,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new(" a(bc)! next");
+    buffer.set_caret(4);
+    keys(&mut vim, &mut buffer, "v");
+    keys(&mut vim, &mut buffer, object);
+    assert_eq!(vim.mode(), Mode::Visual);
+    assert_eq!(buffer.selection(), Some((from, to)));
+}
+
+#[rstest]
+#[case("U", "AB.CD ef!")]
+#[case("u", "ab.cd ef!")]
+#[case("~", "Ab.CD ef!")]
+#[case("x", " ef!")]
+fn given_a_selected_big_word_when_edited_then_the_rest_stays_put(
+    #[case] action: &str,
+    #[case] left: &str,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("aB.cd ef!");
+    buffer.set_caret(2);
+    keys(&mut vim, &mut buffer, "viW");
+    keys(&mut vim, &mut buffer, action);
+    assert_eq!(buffer.text(), left);
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+#[case("yaW", 3, "  c.d")]
+#[case("yaW", 10, "  e.f")]
+#[case("y2iW", 0, "a.b  ")]
+#[case("yW", 10, "e.f")]
+#[case("vEy", 0, "a.b")]
+#[case("v2aWy", 0, "a.b  c.d  ")]
+fn given_spaced_words_when_yanked_then_the_register_respects_word_boundaries(
+    #[case] action: &str,
+    #[case] start: usize,
+    #[case] expected: &str,
+) {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a.b  c.d  e.f\nnext");
+    buffer.set_caret(start);
+    keys(&mut vim, &mut buffer, action);
+    assert_eq!(register(&vim, '"'), Some(expected));
+}
+
+#[rstest]
+fn given_a_named_register_when_a_counted_yank_arrives_then_it_keeps_both_words() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a.b  c.d  e.f");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "\"a2yW");
+    assert_eq!(register(&vim, 'a'), Some("a.b  c.d  "));
+}
+
+#[rstest]
+fn given_a_cancelled_counted_operator_when_w_arrives_then_it_moves_one_word() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a.b  c.d  e.f");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "2d3");
+    press(&mut vim, &mut buffer, Key::escape());
+    keys(&mut vim, &mut buffer, "W");
+    assert_eq!(buffer.caret(), 5);
 }

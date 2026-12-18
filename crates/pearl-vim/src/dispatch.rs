@@ -11,8 +11,8 @@ impl Vim {
     /// through `handle_one` below and never become a change of their own.
     pub fn handle(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         self.remember_visual(buffer);
-        let direct = self.repeating
-            || self.depth > 0
+        let nested = self.repeating || self.depth > 0;
+        let direct = nested
             || self.query.is_some()
             // A `.` in Normal manages `last_change` itself; in Insert it is a
             // full stop like any other letter.
@@ -20,7 +20,7 @@ impl Vim {
                 && !key.ctrl
                 && !key.alt
                 && key.code == Code::Char('.'));
-        let before = (!direct).then(|| buffer.text().to_string());
+        let before_rev = buffer.revision();
         let from_insert = matches!(self.mode, Mode::Insert | Mode::Replace);
         let extent = if !direct && matches!(map.on(key), Some(Command::Yank | Command::PasteBefore))
         {
@@ -28,10 +28,41 @@ impl Vim {
         } else {
             None
         };
+        // A top-level key belongs to one undo step: its own command in
+        // Normal or Visual, or the Insert/Replace session it started. A
+        // replay stays inside the group of the key that asked for it.
+        let already_open = self.session_open;
+        let was_insert_once = self.insert_once;
+        if !nested && !already_open {
+            buffer.begin_group();
+        }
         let outcome = self.handle_one(key, buffer, map);
-        if let Some(before) = before {
-            self.track(key, &before, from_insert, buffer, map, &outcome);
-            if extent.is_some() && self.mode == Mode::Normal && buffer.text() != before {
+        // `C-o` in Insert: the Normal command that just ran is finished when
+        // no sequence or count is still waiting; go back to writing. The key
+        // that pressed C-o itself only enters the one-shot Normal state.
+        if self.insert_once && was_insert_once {
+            if key.code == Code::Escape {
+                self.insert_once = false;
+            } else if self.mode == Mode::Insert {
+                self.insert_once = false;
+            } else if self.pending.is_none() && self.count == 0 {
+                self.mode = Mode::Insert;
+                self.insert_once = false;
+            }
+        }
+        if !nested {
+            let after_typing = matches!(self.mode, Mode::Insert | Mode::Replace)
+                || matches!(self.pending, Some(Pending::BlockInsert { .. }));
+            if after_typing {
+                self.session_open = true;
+            } else {
+                self.session_open = false;
+                buffer.end_group();
+            }
+        }
+        if !direct {
+            self.track(key, before_rev, from_insert, buffer, map, &outcome);
+            if extent.is_some() && self.mode == Mode::Normal && buffer.revision() != before_rev {
                 self.last_put = extent;
             }
         }
@@ -57,7 +88,7 @@ impl Vim {
     pub(crate) fn track(
         &mut self,
         key: Key,
-        before: &str,
+        before_rev: u64,
         from_insert: bool,
         buffer: &Buffer,
         map: &KeyMap,
@@ -76,7 +107,7 @@ impl Vim {
                 return;
             }
             if self.change.is_empty() {
-                if buffer.text() == before {
+                if buffer.revision() == before_rev {
                     return;
                 }
                 self.change.push(Key::ch('i'));
@@ -103,7 +134,7 @@ impl Vim {
         if self.pending.is_some() || self.count > 0 {
             return;
         }
-        if buffer.text() != before {
+        if buffer.revision() != before_rev {
             self.commit();
         } else {
             self.change.clear();
@@ -119,6 +150,33 @@ impl Vim {
     pub(crate) fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         if self.query.is_some() {
             return self.query_key(key, buffer);
+        }
+        // Escape first cancels what the editor itself is half-way through:
+        // a pending sequence, a count, or a live Visual mark. Only a bare
+        // Escape in Normal reaches the key table and becomes the host's
+        // Cancel. Insert handles its own Escape below, leaving the mode.
+        if key.code == Code::Escape {
+            if let Some(pending) = self.pending.take() {
+                if matches!(pending, Pending::BlockInsert { .. }) {
+                    self.mode = Mode::Normal;
+                }
+                self.count = 0;
+                return Outcome::Handled;
+            }
+            if matches!(
+                self.mode,
+                Mode::Visual | Mode::VisualLine | Mode::VisualBlock
+            ) {
+                self.mode = Mode::Normal;
+                buffer.clear_mark();
+                self.leave_lines();
+                self.count = 0;
+                return Outcome::Handled;
+            }
+            if self.count > 0 {
+                self.count = 0;
+                return Outcome::Handled;
+            }
         }
         // The `q` that stops a recording is not part of it, and neither is
         // anything typed while a sequence is half-done: those keys are
@@ -150,6 +208,24 @@ impl Vim {
             if key.code == Code::Escape {
                 self.mode = Mode::Normal;
                 return Outcome::Handled;
+            }
+            if key.ctrl && !key.alt {
+                match key.code {
+                    Code::Char('w') => return self.insert_kill_word(buffer),
+                    Code::Char('u') => return self.insert_kill_to_start(buffer),
+                    Code::Char('t') => return self.insert_indent(buffer, true),
+                    Code::Char('d') => return self.insert_indent(buffer, false),
+                    Code::Char('o') => {
+                        self.mode = Mode::Normal;
+                        self.insert_once = true;
+                        return Outcome::Handled;
+                    }
+                    Code::Char('r') => {
+                        self.pending = Some(Pending::InsertRegister);
+                        return Outcome::Handled;
+                    }
+                    _ => {}
+                }
             }
             if let Some(command) = map.on(key) {
                 return self.run(command, buffer, None);
@@ -199,10 +275,16 @@ impl Vim {
                 }
                 Code::Char(c) if !key.ctrl && !key.alt => {
                     let piece = c.to_string();
-                    for at in &mut positions {
-                        buffer.set_caret(*at);
+                    for i in 0..positions.len() {
+                        let at = positions[i];
+                        buffer.set_caret(at);
                         buffer.insert(&piece);
-                        *at += 1;
+                        positions[i] = at + 1;
+                        for (j, pos) in positions.iter_mut().enumerate() {
+                            if j != i && *pos > at {
+                                *pos += 1;
+                            }
+                        }
                     }
                     self.pending = Some(Pending::BlockInsert { positions });
                     Outcome::Handled
@@ -277,6 +359,10 @@ impl Vim {
                 Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer),
                 _ => Outcome::Ignored,
             },
+            Pending::InsertRegister => match key.code {
+                Code::Char(name) if !key.ctrl && !key.alt => self.insert_register(name, buffer),
+                _ => Outcome::Ignored,
+            },
             Pending::SurroundAdd { named } => match key.code {
                 Code::Char(c @ ('i' | 'a')) if !key.ctrl && !key.alt => {
                     self.pending = Some(Pending::SurroundObject {
@@ -340,6 +426,14 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Ex(mut typed) => match key.code {
+                Code::Backspace => {
+                    if typed.pop().is_some() {
+                        self.pending = Some(Pending::Ex(typed));
+                    } else {
+                        self.pending = None;
+                    }
+                    Outcome::Handled
+                }
                 Code::Enter => {
                     if !typed.is_empty() && typed.bytes().all(|b| b.is_ascii_digit()) {
                         let line = typed.parse::<usize>().unwrap_or(usize::MAX);

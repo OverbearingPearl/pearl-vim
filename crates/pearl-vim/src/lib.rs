@@ -286,6 +286,8 @@ enum Pending {
     Replace,
     /// `@`, waiting for the register to play.
     Play,
+    /// Insert `C-r`: waiting for the register whose words go in.
+    InsertRegister,
     /// `ys`: the target to wrap, then a delimiter.
     SurroundAdd { named: Option<char> },
     /// `ys` then `i` or `a`: the object to wrap and whether to keep its edges.
@@ -367,6 +369,11 @@ pub struct Vim {
     /// The columns a `gq` reflows to. The host owns the glass and tells us its
     /// width; until then this is the conventional eighty.
     width: usize,
+    /// Whether an undo group is open around an Insert or Replace session, so
+    /// the next key continues it rather than starting a new undo step.
+    session_open: bool,
+    /// `C-o` in Insert: one Normal command, then back to writing.
+    insert_once: bool,
 }
 
 impl Default for Vim {

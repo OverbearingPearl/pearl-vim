@@ -26,6 +26,14 @@ A count puts several copies in one undo step. Repeated text is limited to
 writes leave the unnamed register alone. `"0` keeps the latest unnamed yank
 across cuts. Pasting a macro plays its keys.
 
+In Insert, `C-w` erases the word before the caret and `C-u` everything back
+to the line's start; `C-r{register}` puts a register's words at the caret,
+`C-t` and `C-d` add or remove one indent unit on the line, and `C-o` runs a
+single Normal command before writing resumes. An Insert or Replace session is
+one undo step, and each Normal command is one too. `Esc` leaves a Visual mark
+without ending the session; while a count or a sequence is half typed it
+cancels only that much and leaves the host's Cancel for a bare Normal escape.
+
 In Insert, `C-c`, `C-x` and `C-v` copy a selection, cut it and paste. The
 shifted chords also work in Normal and Visual, leaving Normal `C-v` and
 `C-x` for block selection and decrement. The host supplies clipboard text

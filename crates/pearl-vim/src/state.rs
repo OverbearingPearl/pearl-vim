@@ -39,6 +39,8 @@ impl Vim {
             line_anchor: None,
             last_visual: None,
             width: DEFAULT_WIDTH,
+            session_open: false,
+            insert_once: false,
         }
     }
     pub fn mode(&self) -> Mode {
@@ -75,6 +77,8 @@ impl Vim {
             line_anchor: None,
             last_visual: None,
             width: DEFAULT_WIDTH,
+            session_open: false,
+            insert_once: false,
         }
     }
     /// How many columns a `gq` fills. A host that knows its glass sets this;

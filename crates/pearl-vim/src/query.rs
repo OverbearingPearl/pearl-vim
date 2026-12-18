@@ -294,4 +294,37 @@ impl Vim {
         buffer.clear_mark();
         Outcome::Handled
     }
+
+    /// Every match of the live query in the draft, as character ranges. A host
+    /// draws these under the caret's current match; an empty or invalid query
+    /// finds nothing.
+    pub fn query_matches(&self, buffer: &Buffer) -> Vec<(usize, usize)> {
+        let Some(query) = self.query.as_ref() else {
+            return Vec::new();
+        };
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        Needle::of(query.text()).find_all(&chars)
+    }
+
+    /// Why the live query cannot be compiled, in words a host may print. A
+    /// literal query has no error; only a refused `\v` pattern does.
+    pub fn query_error(&self) -> Option<String> {
+        let query = self.query.as_ref()?;
+        let source = query.text().strip_prefix("\\v")?;
+        Pattern::compile(source)
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    /// The half-typed `:` command, for a host that draws it as a prompt.
+    /// `Some(":")` is the colon before anything follows it.
+    pub fn ex_input(&self) -> Option<String> {
+        match &self.pending {
+            Some(Pending::Ex(typed)) => Some(format!(":{typed}")),
+            _ => None,
+        }
+    }
 }

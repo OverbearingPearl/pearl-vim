@@ -6,6 +6,96 @@ use crate::text::*;
 use crate::*;
 
 impl Vim {
+    /// `C-w` in Insert: take the word before the caret away, with the blanks
+    /// between them, stopping at the line's start.
+    pub(crate) fn insert_kill_word(&mut self, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret();
+        let mut at = caret;
+        while at > 0 && chars[at - 1] != '\n' && chars[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        while at > 0 && chars[at - 1] != '\n' && !chars[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        if at == caret {
+            return Outcome::Ignored;
+        }
+        buffer.cut(at, caret);
+        Outcome::Handled
+    }
+
+    /// `C-u` in Insert: take everything from the line's first character to
+    /// the caret away, leaving the break and the lines above it alone.
+    pub(crate) fn insert_kill_to_start(&mut self, buffer: &mut Buffer) -> Outcome {
+        let caret = buffer.caret();
+        let (start, _) = buffer.line_range(caret);
+        if start == caret {
+            return Outcome::Ignored;
+        }
+        buffer.cut(start, caret);
+        Outcome::Handled
+    }
+
+    /// `C-t` and `C-d` in Insert: add one indent unit to the caret's line, or
+    /// take one away where there is one. The caret keeps its place in the
+    /// words, moving with them as far as the text allows.
+    pub(crate) fn insert_indent(&mut self, buffer: &mut Buffer, add: bool) -> Outcome {
+        let caret = buffer.caret();
+        let (start, _) = buffer.line_range(caret);
+        if add {
+            let unit = SHIFT.chars().count();
+            buffer.set_caret(start);
+            buffer.insert(SHIFT);
+            buffer.set_caret((caret + unit).min(buffer.len_chars()));
+            return Outcome::Handled;
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let mut remove = 0;
+        if chars.get(start) == Some(&'\t') {
+            remove = 1;
+        } else {
+            let limit = SHIFT.chars().count();
+            while remove < limit && chars.get(start + remove) == Some(&' ') {
+                remove += 1;
+            }
+        }
+        if remove == 0 {
+            return Outcome::Ignored;
+        }
+        buffer.cut(start, start + remove);
+        buffer.set_caret(caret.saturating_sub(remove).min(buffer.len_chars()));
+        Outcome::Handled
+    }
+
+    /// `C-r{name}` in Insert: put the register's words into the draft at the
+    /// caret. A macro register contributes the characters it recorded, the
+    /// same way vim treats a macro as text when it is inserted.
+    pub(crate) fn insert_register(&mut self, name: char, buffer: &mut Buffer) -> Outcome {
+        let Some(register) = self.registers.get(&name).cloned() else {
+            return Outcome::Ignored;
+        };
+        let text = match register.text() {
+            Some(text) => text.to_string(),
+            None => {
+                let mut words = String::new();
+                for key in register.keys().unwrap_or(&[]) {
+                    if let Code::Char(c) = key.code {
+                        if !key.ctrl && !key.alt {
+                            words.push(c);
+                        }
+                    }
+                }
+                words
+            }
+        };
+        if text.is_empty() {
+            return Outcome::Ignored;
+        }
+        buffer.insert(&text);
+        Outcome::Handled
+    }
+
     /// `f`, `F`, `t` and `T`: look for a character on this line only. A mark
     /// that was planted is kept, because a find does not end a selection.
     pub(crate) fn find(

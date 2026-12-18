@@ -2649,3 +2649,171 @@ fn given_a_cancelled_counted_operator_when_w_arrives_then_it_moves_one_word() {
     keys(&mut vim, &mut buffer, "W");
     assert_eq!(buffer.caret(), 5);
 }
+
+#[rstest]
+fn given_a_typed_insert_session_when_undo_arrives_then_the_whole_session_returns() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("ab");
+    keys(&mut vim, &mut buffer, "xyz");
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), "abxyz");
+    buffer.undo();
+    assert_eq!(buffer.text(), "ab", "one undo must take the session back");
+    assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_a_block_insert_session_when_undo_arrives_then_every_row_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    keys(&mut vim, &mut buffer, "I>");
+    press(&mut vim, &mut buffer, Key::ch('x'));
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(buffer.text(), ">xone\n>xtwo");
+    buffer.undo();
+    assert_eq!(buffer.text(), "one\ntwo", "the block session is one step");
+}
+
+#[rstest]
+fn given_a_whole_draft_substitution_when_undo_arrives_then_every_match_returns() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two one");
+    keys(&mut vim, &mut buffer, ":%s/one/ONE");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "ONE two ONE");
+    buffer.undo();
+    assert_eq!(buffer.text(), "one two one");
+}
+
+#[rstest]
+fn given_words_before_the_caret_when_insert_control_w_arrives_then_the_word_goes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one two   ");
+    press(&mut vim, &mut buffer, Key::ch('w').ctrl());
+    assert_eq!(buffer.text(), "one ");
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_words_before_the_caret_when_insert_control_u_arrives_then_the_line_start_remains() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("abc def");
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('u').ctrl());
+    assert_eq!(buffer.text(), "def");
+    assert_eq!(buffer.caret(), 0);
+}
+
+#[rstest]
+fn given_a_line_when_insert_control_t_and_d_arrive_then_it_indents_and_outdents() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("one");
+    buffer.set_caret(2);
+    press(&mut vim, &mut buffer, Key::ch('t').ctrl());
+    assert_eq!(buffer.text(), "    one");
+    assert_eq!(buffer.caret(), 6);
+    press(&mut vim, &mut buffer, Key::ch('d').ctrl());
+    assert_eq!(buffer.text(), "one");
+    assert_eq!(buffer.caret(), 2);
+}
+
+#[rstest]
+fn given_a_named_register_when_insert_control_r_arrives_then_its_words_go_in() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("hello world");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "\"ayw");
+    buffer.set_caret(11);
+    press(&mut vim, &mut buffer, Key::ch('i'));
+    press(&mut vim, &mut buffer, Key::ch('r').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    assert_eq!(buffer.text(), "hello worldhello ");
+    assert_eq!(vim.mode(), Mode::Insert);
+}
+
+#[rstest]
+fn given_insert_mode_when_control_o_and_a_normal_verb_arrive_then_writing_resumes() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("ab");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('o').ctrl());
+    assert_eq!(vim.mode(), Mode::Normal);
+    press(&mut vim, &mut buffer, Key::ch('x'));
+    assert_eq!(buffer.text(), "a");
+    assert_eq!(vim.mode(), Mode::Insert, "C-o runs one normal command");
+    keys(&mut vim, &mut buffer, "Z");
+    assert_eq!(buffer.text(), "aZ");
+}
+
+#[rstest]
+fn given_a_half_typed_operator_when_escape_arrives_then_the_host_is_not_cancelled() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('d'));
+    assert_eq!(vim.pending(), Some('d'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::escape()),
+        Outcome::Handled
+    );
+    assert_eq!(vim.pending(), None);
+    assert_eq!(buffer.text(), "one two");
+}
+
+#[rstest]
+fn given_a_visual_mark_when_escape_arrives_then_the_mode_is_normal_not_a_host_cancel() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v'));
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::escape()),
+        Outcome::Handled
+    );
+    assert_eq!(vim.mode(), Mode::Normal);
+    assert_eq!(buffer.selection(), None);
+    keys(&mut vim, &mut buffer, "gv");
+    assert_eq!(vim.mode(), Mode::Visual, "gv still remembers the mark");
+}
+
+#[rstest]
+fn given_a_typed_ex_line_when_it_is_still_being_typed_then_the_host_can_draw_it() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    press(&mut vim, &mut buffer, Key::ch(':'));
+    assert_eq!(vim.ex_input().as_deref(), Some(":"));
+    press(&mut vim, &mut buffer, Key::ch('2'));
+    assert_eq!(vim.ex_input().as_deref(), Some(":2"));
+    press(&mut vim, &mut buffer, Key::ch('3'));
+    press(&mut vim, &mut buffer, Key::new(Code::Backspace));
+    assert_eq!(vim.ex_input().as_deref(), Some(":2"));
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.caret(), 4, "line two starts at the fifth character");
+    press(&mut vim, &mut buffer, Key::ch(':'));
+    press(&mut vim, &mut buffer, Key::escape());
+    assert_eq!(vim.ex_input(), None);
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_live_query_when_the_draft_has_matches_then_the_host_can_draw_them_all() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two one");
+    keys(&mut vim, &mut buffer, "/one");
+    assert_eq!(vim.query_matches(&buffer), vec![(0, 3), (8, 11)]);
+    assert_eq!(vim.query_error(), None);
+    press(&mut vim, &mut buffer, Key::escape());
+}
+
+#[rstest]
+fn given_a_refused_pattern_when_the_query_is_live_then_the_host_gets_the_reason() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    keys(&mut vim, &mut buffer, "/\\v(");
+    assert!(vim.query_error().is_some());
+    assert!(vim.query_matches(&buffer).is_empty());
+}

@@ -85,17 +85,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ),
         ("o|O", "open a line below and above"),
         (
-            "C-w|C-u",
-            "in Insert, erase the word before the caret, or to the line's start",
-        ),
-        ("C-r{a-z}", "in Insert, put a register's words at the caret"),
-        (
-            "C-o",
-            "in Insert, run one Normal command and come back to writing",
-        ),
-        (
-            "C-t|C-d",
-            "in Insert, add or remove one indent unit on the line",
+            "C-w|C-u|C-r",
+            "in Insert, erase a word or to the line's start, put a register; C-o runs one Normal command, C-t/C-d indent",
         ),
         ("Esc", "stop writing"),
         ("h|j|k|l", "one character left, down, up, right"),

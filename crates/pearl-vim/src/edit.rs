@@ -27,7 +27,7 @@ impl Vim {
             self.insert_completion = Some(state);
             return Outcome::Handled;
         }
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let caret = buffer.caret().min(chars.len());
         let word_char = |c: char| c.is_alphanumeric() || c == '_';
         let mut start = caret;
@@ -76,7 +76,7 @@ impl Vim {
     /// `gj` and `gk`: move by displayed rows after wrapping at the host's
     /// width, keeping the screen column where possible.
     pub(crate) fn display_move(&mut self, down: bool, buffer: &mut Buffer) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let len = chars.len();
         let width = self.width.max(1);
         let times = self.take_count();
@@ -189,7 +189,7 @@ impl Vim {
     /// `j`, `k`, `gj` and `gk`: move by logical lines while trying to keep
     /// the column the hand started in, even across shorter lines.
     pub(crate) fn vertical_move(&mut self, down: bool, buffer: &mut Buffer) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let times = self.take_count();
         let mut caret = buffer.caret();
         let (start, _) = buffer.line_range(caret);
@@ -236,7 +236,7 @@ impl Vim {
     /// `C-y` and `C-e` in Insert: put the character at the caret's column
     /// from the line above or below at the caret.
     pub(crate) fn insert_line_char(&mut self, buffer: &mut Buffer, above: bool) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let caret = buffer.caret();
         let (start, end) = buffer.line_range(caret);
         let column = caret.saturating_sub(start);
@@ -296,7 +296,7 @@ impl Vim {
     /// `C-w` in Insert: take the word before the caret away, with the blanks
     /// between them, stopping at the line's start.
     pub(crate) fn insert_kill_word(&mut self, buffer: &mut Buffer) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let caret = buffer.caret();
         let mut at = caret;
         while at > 0 && chars[at - 1] != '\n' && chars[at - 1].is_whitespace() {
@@ -337,7 +337,7 @@ impl Vim {
             buffer.set_caret((caret + unit).min(buffer.len_chars()));
             return Outcome::Handled;
         }
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let mut remove = 0;
         if chars.get(start) == Some(&'\t') {
             remove = 1;
@@ -394,7 +394,7 @@ impl Vim {
     ) -> Outcome {
         let caret = buffer.caret();
         let (start, end) = buffer.line_range(caret);
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let end = if end > start && chars.get(end - 1) == Some(&'\n') {
             end - 1
         } else {
@@ -445,7 +445,7 @@ impl Vim {
     pub(crate) fn replace(&mut self, c: char, buffer: &mut Buffer) -> Outcome {
         let times = self.take_count();
         let at = buffer.caret();
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let mut end = at;
         while end < chars.len() && end - at < times && chars[end] != '\n' {
             end += 1;
@@ -485,7 +485,7 @@ impl Vim {
     /// simply written. Either way the caret ends one place further on.
     pub(crate) fn replace_over(&mut self, c: char, buffer: &mut Buffer) -> Outcome {
         let at = buffer.caret();
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         match chars.get(at) {
             None => buffer.insert(&c.to_string()),
             Some('\n') => {
@@ -519,7 +519,7 @@ impl Vim {
     /// hands over every line it touches instead. Four spaces are one unit,
     /// and a tab counts as one too when it is taken back.
     pub(crate) fn shift_lines(&mut self, direction: char, buffer: &mut Buffer) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         if chars.is_empty() {
             return Outcome::Ignored;
         }
@@ -578,7 +578,7 @@ impl Vim {
                 buffer.cut(at, end);
             }
         }
-        let text = buffer.text().chars().collect::<Vec<_>>();
+        let text = buffer.chars_snapshot();
         let mut at = line_start(&text, first);
         while at < text.len() && matches!(text[at], ' ' | '\t') {
             at += 1;
@@ -611,7 +611,7 @@ impl Vim {
     /// leading zero survives, and a count is the amount added. With no number
     /// on the line nothing is written.
     pub(crate) fn increment(&mut self, buffer: &mut Buffer, amount: isize) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let caret = buffer.caret().min(chars.len());
         let (line_start, line_end) = buffer.line_range(caret);
         let mut tokens: Vec<(usize, usize, usize, usize, bool, bool, bool)> = Vec::new();
@@ -719,7 +719,7 @@ impl Vim {
     /// place, unless this line already ends in a space.
     pub(crate) fn join(&mut self, buffer: &mut Buffer) -> Outcome {
         let (_, to) = buffer.line_range(buffer.caret());
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         if to == 0 || to > chars.len() || chars.get(to - 1) != Some(&'\n') {
             return Outcome::Ignored;
         }
@@ -744,7 +744,7 @@ impl Vim {
         let times = self.take_count();
         let mut outcome = Outcome::Ignored;
         for _ in 0..times {
-            let chars: Vec<char> = buffer.text().chars().collect();
+            let chars = buffer.chars_snapshot();
             let at = buffer.caret();
             let Some(c) = chars.get(at).copied() else {
                 break;
@@ -791,7 +791,7 @@ impl Vim {
         named: Option<char>,
         motion: Motion,
     ) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let span = motion.span(&chars, buffer.caret(), self.take_count(), verb == 'c');
         self.take_span(verb, buffer, named, &chars, span)
     }
@@ -832,7 +832,7 @@ impl Vim {
     /// thing a draft has.
     pub(crate) fn jump_pair(&mut self, buffer: &mut Buffer) -> Outcome {
         let _ = self.take_count();
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let Some(target) = pair_partner(&chars, buffer.caret()) else {
             return Outcome::Ignored;
         };
@@ -862,7 +862,7 @@ impl Vim {
             count
         };
         for _ in 0..times {
-            let chars: Vec<char> = buffer.text().chars().collect();
+            let chars = buffer.chars_snapshot();
             let Some(span) = object_span(&chars, buffer.caret(), object, inner, count) else {
                 break;
             };
@@ -916,7 +916,7 @@ impl Vim {
         // over words.
         let linewise = self.mode != Mode::Visual;
         if matches!(verb, 'U' | 'u' | '~') {
-            let chars: Vec<char> = buffer.text().chars().collect();
+            let chars = buffer.chars_snapshot();
             let outcome = turn_case_span(buffer, &chars, from, to, verb);
             self.mode = Mode::Normal;
             self.leave_lines();
@@ -1002,7 +1002,7 @@ impl Vim {
             for line in (first_line..=last_line).rev() {
                 // A case change may change a character's width, so the span
                 // for each line is measured again from what is there now.
-                let chars: Vec<char> = buffer.text().chars().collect();
+                let chars = buffer.chars_snapshot();
                 let Some((start, end)) = line_bounds(&chars, line) else {
                     continue;
                 };
@@ -1040,7 +1040,7 @@ impl Vim {
         let Some((_, _, first, last)) = block_geometry(buffer) else {
             return Outcome::Ignored;
         };
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let (first_line, last_line, _, _) = block_geometry(buffer).expect("a block was measured");
         let mut positions = Vec::new();
         for line in (first_line..=last_line).rev() {
@@ -1077,7 +1077,7 @@ impl Vim {
         buffer: &Buffer,
     ) -> Option<(usize, usize)> {
         let motion = Motion::target(c)?;
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         Some(motion.span(&chars, buffer.caret(), self.take_count(), false))
     }
     /// The span a `ys` text object covers: word, paragraph or a paired run.
@@ -1087,7 +1087,7 @@ impl Vim {
         inner: bool,
         buffer: &Buffer,
     ) -> Option<(usize, usize)> {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         object_span(&chars, buffer.caret(), object, inner, self.take_count())
     }
     /// `ys`: put a pair of delimiters around a measured span. The closing
@@ -1112,7 +1112,7 @@ impl Vim {
     /// The delimiters of the pair at the caret, including both halves: the
     /// span a `ds` or `cs` rewrites.
     fn surround_pair_span(&self, pair: (char, char), buffer: &Buffer) -> Option<(usize, usize)> {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         paired_span(&chars, buffer.caret(), pair.0, pair.1, false)
     }
     /// `ds`: take both halves of the pair at the caret away. The later half
@@ -1162,7 +1162,7 @@ impl Vim {
         buffer: &mut Buffer,
         (from, to): (usize, usize),
     ) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let (from, to) = (from.min(chars.len()), to.min(chars.len()));
         if from >= to {
             return Outcome::Ignored;
@@ -1190,7 +1190,7 @@ impl Vim {
     /// caret is on, in visual mode the marked run, and with a count that many
     /// lines down from the caret's.
     pub(crate) fn reflow_lines(&mut self, buffer: &mut Buffer) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         if chars.is_empty() {
             return Outcome::Ignored;
         }
@@ -1227,7 +1227,7 @@ impl Vim {
     /// `gq` with a motion: the words between the caret and where the motion
     /// lands. A count repeats the motion the way an operator's does.
     pub(crate) fn reflow_motion(&mut self, buffer: &mut Buffer, motion: Motion) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let span = motion.span(&chars, buffer.caret(), self.take_count(), false);
         self.reflow_span(buffer, span)
     }
@@ -1245,7 +1245,7 @@ impl Vim {
         let mut outcome = Outcome::Ignored;
         let times = if object == 'W' { 1 } else { count };
         for _ in 0..times {
-            let chars: Vec<char> = buffer.text().chars().collect();
+            let chars = buffer.chars_snapshot();
             let Some(span) = object_span(&chars, buffer.caret(), object, inner, count) else {
                 break;
             };

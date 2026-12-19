@@ -10,7 +10,7 @@ impl Vim {
     /// are counted from one, and a number past the end leaves the caret
     /// where it was. It is a jump, so `C-o` can walk back to the origin.
     pub(crate) fn goto_line(&mut self, line: usize, buffer: &mut Buffer) -> Outcome {
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let target = line.saturating_sub(1);
         let mut seen = 0;
         let mut start = 0;
@@ -123,7 +123,7 @@ impl Vim {
             return Outcome::Handled;
         }
         let replacement = query.replacement().unwrap_or("").to_string();
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let range = self
             .substitute_range
             .take()
@@ -239,7 +239,7 @@ impl Vim {
         let Some(query) = self.last_substitute.clone() else {
             return Outcome::Ignored;
         };
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let range = if whole {
             (0, chars.len())
         } else {
@@ -360,7 +360,7 @@ impl Vim {
             buffer.clear_mark();
             return Outcome::Handled;
         }
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let needle = Needle::of(query.text());
         let Some((from, to)) = needle.find(&chars, self.query_origin, query.backward()) else {
             buffer.clear_mark();
@@ -436,7 +436,7 @@ impl Vim {
             !query.backward()
         };
         let text = query.text().to_string();
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let needle = Needle::of(&text);
         let caret = buffer.caret();
         let from = if backward { caret } else { caret + 1 };
@@ -462,7 +462,7 @@ impl Vim {
         buffer: &mut Buffer,
     ) -> Outcome {
         let times = self.take_count();
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let caret = buffer.caret();
         let at = if chars.get(caret).is_some_and(|c| class(*c) != 0) {
             caret
@@ -512,7 +512,7 @@ impl Vim {
     fn next_match_span(&mut self, buffer: &Buffer) -> Option<(usize, usize)> {
         let query = self.last_query.as_ref()?;
         let needle = Needle::of(query.text());
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let backward = query.backward();
         let times = self.take_count();
         let mut from = buffer.caret();
@@ -566,7 +566,7 @@ impl Vim {
         let Some(span) = self.next_match_span(buffer) else {
             return Outcome::Ignored;
         };
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         self.take_span(verb, buffer, named, &chars, span)
     }
 
@@ -578,7 +578,7 @@ impl Vim {
                 return cache.matches.clone();
             }
         }
-        let chars: Vec<char> = buffer.text().chars().collect();
+        let chars = buffer.chars_snapshot();
         let matches = Needle::of_with(text, folded).find_all(&chars);
         *self.match_cache.borrow_mut() = MatchCache {
             revision: Some(revision),
@@ -709,7 +709,7 @@ fn substitute_span(
     lines: Option<(usize, usize)>,
     buffer: &Buffer,
 ) -> Option<(usize, usize)> {
-    let chars: Vec<char> = buffer.text().chars().collect();
+    let chars = buffer.chars_snapshot();
     if all {
         Some((0, chars.len()))
     } else if let Some((first, last)) = lines {

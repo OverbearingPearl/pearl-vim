@@ -93,6 +93,9 @@ Vim's words are not the plain field's words: `w`, `b` and `e` treat a run of
 letters, digits and underscores as one word and a run of any other non-blank as
 another. `d3w` works as it does there.
 
+`gi` returns to the place Insert mode last stopped and starts writing there,
+and `@:` repeats the last Ex command.
+
 `o` in Visual and Visual Line swaps the two ends of the mark, and `g;` / `g,`
 walk backward and forward through the places last changed.
 

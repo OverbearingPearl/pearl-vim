@@ -114,6 +114,12 @@ impl Vim {
         outcome
     }
     pub(crate) fn play_once(&mut self, name: char, buffer: &mut Buffer) -> Outcome {
+        if name == ':' {
+            let Some(line) = self.ex_history.last().cloned() else {
+                return Outcome::Ignored;
+            };
+            return self.execute_ex_line(&line, buffer);
+        }
         let name = if name == '@' {
             match self.last_played {
                 Some(last) => last,

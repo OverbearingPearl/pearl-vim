@@ -229,7 +229,7 @@ pub(crate) fn edit_rows(
     extent: Option<Extent>,
 ) -> Option<Register> {
     let text = replacement.unwrap_or_default();
-    let chars: Vec<char> = buffer.text().chars().collect();
+    let chars = buffer.chars_snapshot();
     let (mut line, mut column) = line_column(&chars, buffer.caret());
     let (height, width) = if let Some(Extent::Block(height, width)) = extent {
         if let Some((top, _, left, _)) = block_geometry(buffer) {

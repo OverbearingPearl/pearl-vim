@@ -232,6 +232,7 @@ impl Vim {
                 if !self.insert_run.is_empty() {
                     self.last_insert = std::mem::take(&mut self.insert_run);
                 }
+                self.last_insert_pos = Some(buffer.caret());
                 self.mode = Mode::Normal;
                 self.insert_completion = None;
                 return Outcome::Handled;
@@ -789,6 +790,15 @@ impl Vim {
                 self.search_word(true, false, buffer)
             }
             ('g', Code::Char('n')) if !key.ctrl && !key.alt => self.goto_next_match(buffer),
+            ('g', Code::Char('i')) if !key.ctrl && !key.alt => {
+                let Some(at) = self.last_insert_pos else {
+                    return Outcome::Ignored;
+                };
+                self.push_jump(buffer.caret());
+                buffer.set_caret(at.min(buffer.len_chars()));
+                self.mode = Mode::Insert;
+                Outcome::Handled
+            }
             ('g', Code::Char(';')) if !key.ctrl && !key.alt => self.change_jump(false, buffer),
             ('g', Code::Char(',')) if !key.ctrl && !key.alt => self.change_jump(true, buffer),
             ('g', Code::Char('j')) if !key.ctrl && !key.alt => self.display_move(true, buffer),
@@ -908,7 +918,7 @@ impl Vim {
             // yet, and `v` then `w` is what gives it one.
             let mark = buffer.mark();
             let mut at = buffer.caret();
-            let chars: Vec<char> = buffer.text().chars().collect();
+            let chars = buffer.chars_snapshot();
             for _ in 0..times {
                 let next = motion.at(&chars, at);
                 if next == at {

@@ -283,7 +283,7 @@ pub(crate) fn line_bounds(chars: &[char], line: usize) -> Option<(usize, usize)>
 pub(crate) fn block_geometry(buffer: &Buffer) -> Option<(usize, usize, usize, usize)> {
     let anchor = buffer.mark()?;
     let caret = buffer.caret();
-    let chars: Vec<char> = buffer.text().chars().collect();
+    let chars = buffer.chars_snapshot();
     let (anchor_line, anchor_col) = line_column(&chars, anchor);
     let (caret_line, caret_col) = line_column(&chars, caret);
     Some((

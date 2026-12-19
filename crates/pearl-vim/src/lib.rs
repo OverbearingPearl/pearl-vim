@@ -365,6 +365,8 @@ pub struct Vim {
     last_insert: String,
     /// The text typed in the Insert session still open.
     insert_run: String,
+    /// Where Insert mode was last left, for `gi`.
+    last_insert_pos: Option<usize>,
     /// Positions of changes for `g;` and `g,`, oldest first, and where the
     /// walk through them stands.
     change_marks: Vec<usize>,

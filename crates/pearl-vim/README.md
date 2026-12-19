@@ -120,6 +120,9 @@ non-blank as another, which is why they live in this crate and not in
 `pearl-text`. `d3w` works as it does there: a number between the operator
 and its target is the target's count.
 
+`gi` returns to the place Insert mode last stopped and starts writing there,
+and `@:` repeats the last Ex command.
+
 `o` in Visual and Visual Line swaps the two ends of the mark, and `g;` / `g,`
 walk backward and forward through the places last changed.
 

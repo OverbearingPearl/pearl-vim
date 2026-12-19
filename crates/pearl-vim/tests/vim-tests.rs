@@ -3108,3 +3108,30 @@ fn given_two_changes_when_g_semicolon_and_g_comma_arrive_then_the_change_list_wa
     keys(&mut vim, &mut buffer, "g,");
     assert_eq!(buffer.caret(), 10, "g, walks forward again");
 }
+
+#[rstest]
+fn given_a_finished_insert_when_gi_arrives_then_writing_resumes_where_it_stopped() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("");
+    keys(&mut vim, &mut buffer, "ab");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gi");
+    assert_eq!(vim.mode(), Mode::Insert);
+    assert_eq!(buffer.caret(), 2);
+    keys(&mut vim, &mut buffer, "c");
+    assert_eq!(buffer.text(), "abc");
+}
+
+#[rstest]
+fn given_a_last_ex_command_when_at_colon_arrives_then_it_runs_again() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two\none three");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":s/one/x");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "x two\none three");
+    buffer.set_caret(8);
+    keys(&mut vim, &mut buffer, "@:");
+    assert_eq!(buffer.text(), "x two\nx three");
+}

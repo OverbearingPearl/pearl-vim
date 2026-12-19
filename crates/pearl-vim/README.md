@@ -120,6 +120,13 @@ non-blank as another, which is why they live in this crate and not in
 `pearl-text`. `d3w` works as it does there: a number between the operator
 and its target is the target's count.
 
+`gj` and `gk` move by screen rows while `j` and `k` keep the column the hand
+started in across shorter lines; a block mark shifts its whole line run with
+`>` or `<`. In Insert `C-y` and `C-e` copy the character at the caret's column
+from the line above or below. Deletes fill the numbered registers `"1` to
+`"9`, and `:noh` turns the last search's matches off until a new search.
+`completion_says()` names the current `C-n`/`C-p` candidates for a host.
+
 `(` and `)` move to the previous and next sentence, and `is`/`as` take a
 sentence as a text object. `g*` and `g#` search the word under the caret
 without word edges, while `*` and `#` keep them. `gn` marks the next match of

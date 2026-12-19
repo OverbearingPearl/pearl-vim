@@ -47,6 +47,8 @@ impl Vim {
             ex_history: Vec::new(),
             ex_history_at: 0,
             insert_completion: None,
+            highlight: true,
+            desired_col: None,
         }
     }
     pub fn mode(&self) -> Mode {
@@ -91,6 +93,8 @@ impl Vim {
             ex_history: Vec::new(),
             ex_history_at: 0,
             insert_completion: None,
+            highlight: true,
+            desired_col: None,
         }
     }
     /// How many columns a `gq` fills. A host that knows its glass sets this;

@@ -2952,3 +2952,94 @@ fn given_a_hex_number_when_control_a_arrives_then_it_steps_in_hex() {
     press(&mut vim, &mut buffer, Key::ch('x').ctrl());
     assert_eq!(buffer.text(), "0x0f");
 }
+
+#[rstest]
+fn given_a_confirmed_search_when_it_is_not_cleared_then_its_matches_stay_for_the_host() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two one");
+    keys(&mut vim, &mut buffer, "/one");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(vim.search_matches(&buffer), vec![(0, 3), (8, 11)]);
+    keys(&mut vim, &mut buffer, ":noh");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert!(vim.search_matches(&buffer).is_empty());
+    keys(&mut vim, &mut buffer, "/one");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(vim.search_matches(&buffer), vec![(0, 3), (8, 11)]);
+}
+
+#[rstest]
+fn given_a_column_on_a_long_line_when_j_passes_a_short_line_then_the_column_is_kept() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("abcdef\nab\nabcdef");
+    buffer.set_caret(4);
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    assert_eq!(buffer.caret(), 8, "the short line clamps the caret");
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    assert_eq!(buffer.caret(), 14, "the desired column comes back");
+    press(&mut vim, &mut buffer, Key::ch('g'));
+    press(&mut vim, &mut buffer, Key::ch('k'));
+    assert_eq!(buffer.caret(), 8);
+}
+
+#[rstest]
+fn given_a_block_mark_when_shift_right_arrives_then_every_line_is_indented() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("ab\ncd");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('v').ctrl());
+    press(&mut vim, &mut buffer, Key::ch('j'));
+    keys(&mut vim, &mut buffer, ">");
+    assert_eq!(buffer.text(), "    ab\n    cd");
+    assert_eq!(vim.mode(), Mode::Normal);
+}
+
+#[rstest]
+fn given_a_line_below_when_insert_control_e_arrives_then_its_column_character_lands() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("abc\ndef");
+    buffer.set_caret(1);
+    press(&mut vim, &mut buffer, Key::ch('e').ctrl());
+    assert_eq!(buffer.text(), "aebc\ndef");
+    buffer.set_caret(6);
+    press(&mut vim, &mut buffer, Key::ch('y').ctrl());
+    assert_eq!(buffer.text(), "aebc\ndeef");
+}
+
+#[rstest]
+fn given_two_deletes_when_numbered_registers_are_read_then_the_history_is_kept() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "dw");
+    keys(&mut vim, &mut buffer, "dw");
+    assert_eq!(register(&vim, '1'), Some("two "));
+    assert_eq!(register(&vim, '2'), Some("one "));
+    keys(&mut vim, &mut buffer, "\"2P");
+    assert_eq!(buffer.text(), "one three");
+}
+
+#[rstest]
+fn given_completion_candidates_when_the_host_asks_then_the_current_list_is_said() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("alpha alphabet ");
+    keys(&mut vim, &mut buffer, "alp");
+    press(&mut vim, &mut buffer, Key::ch('n').ctrl());
+    let said = vim.completion_says().unwrap_or_default();
+    assert!(said.contains("alpha") && said.contains("alphabet") && said.contains("(1/2)"));
+}
+
+#[rstest]
+fn given_the_help_when_it_is_read_in_chinese_then_every_row_has_a_translation() {
+    let en = pearl_vim::help();
+    let zh = pearl_vim::help_zh();
+    assert_eq!(en.len(), zh.len());
+    for ((en_key, _), (zh_key, zh_text)) in en.iter().zip(zh.iter()) {
+        assert_eq!(en_key, zh_key);
+        assert!(
+            zh_text
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        );
+    }
+}

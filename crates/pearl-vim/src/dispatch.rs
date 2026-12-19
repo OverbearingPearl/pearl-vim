@@ -149,6 +149,13 @@ impl Vim {
         }
     }
     pub(crate) fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        let vertical_key = !key.ctrl
+            && !key.alt
+            && matches!(key.code, Code::Up | Code::Down | Code::Char('j' | 'k'));
+        let count_key = !key.ctrl && !key.alt && matches!(key.code, Code::Char('0'..='9'));
+        if !vertical_key && !count_key {
+            self.desired_col = None;
+        }
         if self.substitute_confirm.is_some() {
             return self.confirm_substitute_key(key, buffer);
         }
@@ -222,6 +229,8 @@ impl Vim {
                 match key.code {
                     Code::Char('n') => return self.complete_insert(false, buffer),
                     Code::Char('p') => return self.complete_insert(true, buffer),
+                    Code::Char('y') => return self.insert_line_char(buffer, true),
+                    Code::Char('e') => return self.insert_line_char(buffer, false),
                     Code::Char('w') => return self.insert_kill_word(buffer),
                     Code::Char('u') => return self.insert_kill_to_start(buffer),
                     Code::Char('t') => return self.insert_indent(buffer, true),
@@ -477,6 +486,17 @@ impl Vim {
                     };
                     self.begin_substitute(all, lines, buffer)
                 }
+                Code::Char(c)
+                    if !key.ctrl
+                        && !key.alt
+                        && typed.len() < 16
+                        && (typed.is_empty() || typed.chars().all(|x| x.is_ascii_alphabetic()))
+                        && c.is_ascii_alphabetic() =>
+                {
+                    typed.push(c);
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
                 Code::Char('%') if !key.ctrl && !key.alt && typed.is_empty() => {
                     typed.push('%');
                     self.pending = Some(Pending::Ex(typed));
@@ -562,6 +582,7 @@ impl Vim {
                 return Outcome::Handled;
             }
             if let Code::Char(c @ ('/' | '?')) = key.code {
+                self.highlight = true;
                 self.query = Some(Query::new(if c == '/' { "/" } else { "?" }, c == '?'));
                 self.query_origin = buffer.caret();
                 self.history_at = self.history.len();
@@ -652,7 +673,23 @@ impl Vim {
             return outcome;
         }
         if let Some(command) = map.on(key) {
-            let outcome = self.run(command, buffer, named);
+            let outcome = if matches!(command, Command::Up | Command::Down)
+                && matches!(
+                    self.mode,
+                    Mode::Normal | Mode::Visual | Mode::VisualLine | Mode::VisualBlock
+                ) {
+                let times = self.take_count();
+                let mut outcome = Outcome::Ignored;
+                for _ in 0..times {
+                    outcome = self.vertical_move(command == Command::Down, buffer);
+                    if matches!(outcome, Outcome::Ignored) {
+                        break;
+                    }
+                }
+                outcome
+            } else {
+                self.run(command, buffer, named)
+            };
             if self.mode == Mode::VisualLine
                 && !matches!(
                     command,
@@ -727,6 +764,8 @@ impl Vim {
                 self.search_word(true, false, buffer)
             }
             ('g', Code::Char('n')) if !key.ctrl && !key.alt => self.goto_next_match(buffer),
+            ('g', Code::Char('j')) if !key.ctrl && !key.alt => self.vertical_move(true, buffer),
+            ('g', Code::Char('k')) if !key.ctrl && !key.alt => self.vertical_move(false, buffer),
             ('g', Code::Char('&')) if self.mode == Mode::Normal && !key.ctrl && !key.alt => {
                 self.repeat_substitute(true, buffer)
             }

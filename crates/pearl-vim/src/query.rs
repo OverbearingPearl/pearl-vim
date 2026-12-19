@@ -255,6 +255,11 @@ impl Vim {
     /// Run one recalled Ex line: a line number, a range, or a full `:s`
     /// command from the history.
     pub(crate) fn execute_ex_line(&mut self, line: &str, buffer: &mut Buffer) -> Outcome {
+        if line == "noh" || line == "nohlsearch" {
+            self.highlight = false;
+            buffer.clear_mark();
+            return Outcome::Handled;
+        }
         if !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()) {
             let target = line.parse::<usize>().unwrap_or(usize::MAX);
             self.remember_ex(line);
@@ -563,6 +568,40 @@ impl Vim {
         };
         let chars: Vec<char> = buffer.text().chars().collect();
         self.take_span(verb, buffer, named, &chars, span)
+    }
+
+    /// The matches the host should paint: the live query while one is being
+    /// typed, or the last confirmed search while highlighting is on.
+    pub fn search_matches(&self, buffer: &Buffer) -> Vec<(usize, usize)> {
+        if let Some(query) = &self.query {
+            if query.is_empty() {
+                return Vec::new();
+            }
+            let chars: Vec<char> = buffer.text().chars().collect();
+            return Needle::of(query.text()).find_all(&chars);
+        }
+        if !self.highlight {
+            return Vec::new();
+        }
+        let Some(query) = &self.last_query else {
+            return Vec::new();
+        };
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        Needle::of(query.text()).find_all(&chars)
+    }
+
+    /// The Insert completion candidates, for a host that shows them.
+    pub fn completion_says(&self) -> Option<String> {
+        let state = self.insert_completion.as_ref()?;
+        let list = state.candidates.join(" | ");
+        Some(format!(
+            "complete: {list} ({}/{})",
+            state.at + 1,
+            state.candidates.len()
+        ))
     }
 
     /// Every match of the live query in the draft, as character ranges. A host

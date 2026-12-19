@@ -73,6 +73,89 @@ impl Vim {
         Outcome::Handled
     }
 
+    /// `j`, `k`, `gj` and `gk`: move by logical lines while trying to keep
+    /// the column the hand started in, even across shorter lines.
+    pub(crate) fn vertical_move(&mut self, down: bool, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let times = self.take_count();
+        let mut caret = buffer.caret();
+        let (start, _) = buffer.line_range(caret);
+        let column = self.desired_col.unwrap_or(caret.saturating_sub(start));
+        let mut moved = false;
+        for _ in 0..times {
+            let (line_start, line_end) = buffer.line_range(caret);
+            if down {
+                if line_end >= chars.len() {
+                    break;
+                }
+                let next_start = line_end;
+                let mut next_end = next_start;
+                while next_end < chars.len() && chars[next_end] != '\n' {
+                    next_end += 1;
+                }
+                caret = next_start + column.min(next_end - next_start);
+                moved = true;
+            } else {
+                if line_start == 0 {
+                    break;
+                }
+                let previous_end = line_start - 1;
+                let mut previous_start = previous_end;
+                while previous_start > 0 && chars[previous_start - 1] != '\n' {
+                    previous_start -= 1;
+                }
+                caret = previous_start + column.min(previous_end - previous_start);
+                moved = true;
+            }
+        }
+        if !moved {
+            return Outcome::Ignored;
+        }
+        self.desired_col = Some(column);
+        let mark = buffer.mark();
+        buffer.set_caret(caret);
+        if let Some(anchor) = mark {
+            buffer.set_mark(anchor);
+        }
+        Outcome::Handled
+    }
+
+    /// `C-y` and `C-e` in Insert: put the character at the caret's column
+    /// from the line above or below at the caret.
+    pub(crate) fn insert_line_char(&mut self, buffer: &mut Buffer, above: bool) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret();
+        let (start, end) = buffer.line_range(caret);
+        let column = caret.saturating_sub(start);
+        let (target_start, target_end) = if above {
+            if start == 0 {
+                return Outcome::Ignored;
+            }
+            let previous_end = start - 1;
+            let mut previous_start = previous_end;
+            while previous_start > 0 && chars[previous_start - 1] != '\n' {
+                previous_start -= 1;
+            }
+            (previous_start, previous_end)
+        } else {
+            if end >= chars.len() {
+                return Outcome::Ignored;
+            }
+            let next_start = end;
+            let mut next_end = next_start;
+            while next_end < chars.len() && chars[next_end] != '\n' {
+                next_end += 1;
+            }
+            (next_start, next_end)
+        };
+        if column >= target_end.saturating_sub(target_start) {
+            return Outcome::Ignored;
+        }
+        let c = chars[target_start + column].to_string();
+        buffer.insert(&c);
+        Outcome::Handled
+    }
+
     /// `C-w` in Insert: take the word before the caret away, with the blanks
     /// between them, stopping at the line's start.
     pub(crate) fn insert_kill_word(&mut self, buffer: &mut Buffer) -> Outcome {
@@ -313,6 +396,13 @@ impl Vim {
             let anchor = buffer.mark().unwrap_or(caret);
             let (from, to) = (anchor.min(caret), anchor.max(caret));
             self.line_starts(&chars, line_start(&chars, from), line_end(&chars, to))
+        } else if self.mode == Mode::VisualBlock {
+            let Some((first_line, last_line, _, _)) = block_geometry(buffer) else {
+                return Outcome::Ignored;
+            };
+            (first_line..=last_line)
+                .filter_map(|line| line_bounds(&chars, line).map(|(start, _)| start))
+                .collect()
         } else {
             let count = self.take_count();
             let mut at = line_start(&chars, buffer.caret());

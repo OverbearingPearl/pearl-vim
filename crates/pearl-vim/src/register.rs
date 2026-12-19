@@ -59,6 +59,23 @@ impl Vim {
                 return;
             }
         }
+        if named.is_none() && verb != 'y' && !text.is_empty() {
+            for number in (2..=9).rev() {
+                let from = char::from_digit(number - 1, 10).unwrap_or('1');
+                let to = char::from_digit(number, 10).unwrap_or('9');
+                if let Some(register) = self.registers.get(&from).cloned() {
+                    self.registers.insert(to, register);
+                }
+            }
+            self.registers.insert(
+                '1',
+                Register::Words {
+                    text: text.clone(),
+                    linewise,
+                    block,
+                },
+            );
+        }
         let words = Register::Words {
             text,
             linewise,

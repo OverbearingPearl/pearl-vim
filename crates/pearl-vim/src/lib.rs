@@ -49,7 +49,7 @@ mod state;
 mod text;
 mod visual;
 
-pub use keymap::{help, insert, normal, unreachable};
+pub use keymap::{help, help_zh, insert, normal, unreachable};
 
 pub(crate) use pearl_text::{
     Buffer, Code, Command, Key, KeyMap, Needle, Outcome, Pattern, PatternMatch, Query,
@@ -344,6 +344,10 @@ pub struct Vim {
     ex_history_at: usize,
     /// The keyword completion being walked in Insert.
     insert_completion: Option<InsertCompletion>,
+    /// Whether the last confirmed search keeps its matches highlighted.
+    highlight: bool,
+    /// The column `j`/`k` (and `gj`/`gk`) try to keep across short lines.
+    desired_col: Option<usize>,
 }
 
 /// A keyword completion being walked with `C-n` or `C-p` in Insert.

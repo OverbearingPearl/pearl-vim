@@ -3079,3 +3079,32 @@ fn given_a_cached_search_when_the_draft_changes_then_the_matches_are_recomputed(
     buffer.insert("one ");
     assert_eq!(vim.search_matches(&buffer).len(), 3);
 }
+
+#[rstest]
+fn given_a_character_mark_when_o_arrives_then_the_two_ends_swap() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "v");
+    keys(&mut vim, &mut buffer, "l");
+    keys(&mut vim, &mut buffer, "o");
+    assert_eq!(buffer.mark(), Some(1));
+    assert_eq!(buffer.caret(), 0);
+    assert_eq!(vim.mode(), Mode::Visual);
+}
+
+#[rstest]
+fn given_two_changes_when_g_semicolon_and_g_comma_arrive_then_the_change_list_walks() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two three");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "x");
+    buffer.set_caret(buffer.len_chars() - 1);
+    keys(&mut vim, &mut buffer, "x");
+    keys(&mut vim, &mut buffer, "g;");
+    assert_eq!(buffer.caret(), 10, "the newest change comes first");
+    keys(&mut vim, &mut buffer, "g;");
+    assert_eq!(buffer.caret(), 0, "g; walks to the older change");
+    keys(&mut vim, &mut buffer, "g,");
+    assert_eq!(buffer.caret(), 10, "g, walks forward again");
+}

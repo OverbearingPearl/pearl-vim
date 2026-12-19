@@ -52,6 +52,8 @@ impl Vim {
             desired_visual: None,
             last_insert: String::new(),
             insert_run: String::new(),
+            change_marks: Vec::new(),
+            change_at: 0,
             match_cache: RefCell::new(MatchCache::default()),
         }
     }
@@ -102,6 +104,8 @@ impl Vim {
             desired_visual: None,
             last_insert: String::new(),
             insert_run: String::new(),
+            change_marks: Vec::new(),
+            change_at: 0,
             match_cache: RefCell::new(MatchCache::default()),
         }
     }

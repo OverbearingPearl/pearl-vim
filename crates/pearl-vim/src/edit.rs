@@ -269,6 +269,30 @@ impl Vim {
         Outcome::Handled
     }
 
+    /// `g;` and `g,`: walk older or newer changes.
+    pub(crate) fn change_jump(&mut self, newer: bool, buffer: &mut Buffer) -> Outcome {
+        if self.change_marks.is_empty() {
+            return Outcome::Ignored;
+        }
+        if newer {
+            if self.change_at + 1 >= self.change_marks.len() {
+                return Outcome::Ignored;
+            }
+            self.change_at += 1;
+        } else {
+            if self.change_at == 0 {
+                return Outcome::Ignored;
+            }
+            self.change_at -= 1;
+        }
+        let at = self.change_marks[self.change_at];
+        let from = buffer.caret();
+        self.push_jump(from);
+        buffer.set_caret(at.min(buffer.len_chars()));
+        buffer.clear_mark();
+        Outcome::Handled
+    }
+
     /// `C-w` in Insert: take the word before the caret away, with the blanks
     /// between them, stopping at the line's start.
     pub(crate) fn insert_kill_word(&mut self, buffer: &mut Buffer) -> Outcome {

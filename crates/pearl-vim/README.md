@@ -120,6 +120,9 @@ non-blank as another, which is why they live in this crate and not in
 `pearl-text`. `d3w` works as it does there: a number between the operator
 and its target is the target's count.
 
+`o` in Visual and Visual Line swaps the two ends of the mark, and `g;` / `g,`
+walk backward and forward through the places last changed.
+
 `gj` and `gk` move by displayed rows after wrapping at the host's width; `j`
 and `k` are the logical-line version. Insert `C-a` puts back the text typed in
 the last Insert session. `C-y` and `C-e` copy the character at the caret's

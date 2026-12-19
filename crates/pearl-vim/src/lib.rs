@@ -365,6 +365,10 @@ pub struct Vim {
     last_insert: String,
     /// The text typed in the Insert session still open.
     insert_run: String,
+    /// Positions of changes for `g;` and `g,`, oldest first, and where the
+    /// walk through them stands.
+    change_marks: Vec<usize>,
+    change_at: usize,
     /// Matches of the last query, reused while the draft and query hold still.
     match_cache: RefCell<MatchCache>,
 }

@@ -121,7 +121,7 @@ impl Vim {
                 // change only when something was written; a bare escape
                 // changes nothing.
                 if self.change.len() > 1 {
-                    self.commit();
+                    self.commit(buffer.caret());
                 } else {
                     self.change.clear();
                 }
@@ -136,16 +136,24 @@ impl Vim {
             return;
         }
         if buffer.revision() != before_rev {
-            self.commit();
+            self.commit(buffer.caret());
         } else {
             self.change.clear();
         }
     }
     /// Keep the keys just tracked as the change `.` will repeat.
-    pub(crate) fn commit(&mut self) {
+    pub(crate) fn commit(&mut self, at: usize) {
         if !self.change.is_empty() {
             self.last_put = None;
             self.last_change = std::mem::take(&mut self.change);
+            if self.change_at < self.change_marks.len() {
+                self.change_marks.truncate(self.change_at);
+            }
+            self.change_marks.push(at);
+            if self.change_marks.len() > 100 {
+                self.change_marks.remove(0);
+            }
+            self.change_at = self.change_marks.len();
         }
     }
     pub(crate) fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
@@ -670,6 +678,14 @@ impl Vim {
                 buffer.set_caret(cursor);
             }
         }
+        if self.mode == Mode::VisualLine && !key.ctrl && !key.alt && key.code == Code::Char('o') {
+            if let (Some(cursor), Some(anchor)) = (self.cursor, self.line_anchor) {
+                self.cursor = Some(anchor);
+                self.line_anchor = Some(cursor);
+                self.mark_lines(buffer);
+                return Outcome::Handled;
+            }
+        }
         // Vim's own verbs and motions: `w`, `b` and `e` count words the way
         // vim counts them, not the way the plain field does, and `J`, `r`,
         // `~`, `s`, `D` and `C` are verbs the buffer's vocabulary has no name
@@ -773,6 +789,8 @@ impl Vim {
                 self.search_word(true, false, buffer)
             }
             ('g', Code::Char('n')) if !key.ctrl && !key.alt => self.goto_next_match(buffer),
+            ('g', Code::Char(';')) if !key.ctrl && !key.alt => self.change_jump(false, buffer),
+            ('g', Code::Char(',')) if !key.ctrl && !key.alt => self.change_jump(true, buffer),
             ('g', Code::Char('j')) if !key.ctrl && !key.alt => self.display_move(true, buffer),
             ('g', Code::Char('k')) if !key.ctrl && !key.alt => self.display_move(false, buffer),
             ('g', Code::Char('&')) if self.mode == Mode::Normal && !key.ctrl && !key.alt => {
@@ -858,6 +876,9 @@ impl Vim {
                 'o' => return Some(self.swap_block_corner(buffer)),
                 _ => {}
             }
+        }
+        if self.mode == Mode::Visual && c == 'o' {
+            return Some(self.swap_block_corner(buffer));
         }
         if c == 'G' {
             self.push_jump(buffer.caret());

@@ -26,6 +26,10 @@ pub(crate) enum Motion {
     SentenceForward,
     /// `(`: the start of the previous sentence.
     SentenceBackward,
+    /// `+`: the first non-blank of the next line.
+    NextLineStart,
+    /// `-`: the first non-blank of the previous line.
+    PrevLineStart,
 }
 
 impl Motion {
@@ -46,6 +50,8 @@ impl Motion {
             '}' => Self::ParagraphForward,
             '(' => Self::SentenceBackward,
             ')' => Self::SentenceForward,
+            '+' => Self::NextLineStart,
+            '-' => Self::PrevLineStart,
             _ => return None,
         })
     }
@@ -162,6 +168,31 @@ impl Motion {
             Motion::ParagraphBackward => paragraph_backward(chars, from),
             Motion::SentenceForward => crate::text::sentence_forward(chars, from),
             Motion::SentenceBackward => crate::text::sentence_backward(chars, from),
+            Motion::NextLineStart => {
+                let end = line_end(chars, from);
+                if end >= len {
+                    len
+                } else {
+                    let mut at = end + 1;
+                    while at < len && matches!(chars[at], ' ' | '\t') {
+                        at += 1;
+                    }
+                    at
+                }
+            }
+            Motion::PrevLineStart => {
+                let start = line_start(chars, from);
+                if start == 0 {
+                    0
+                } else {
+                    let prev_end = start - 1;
+                    let mut at = line_start(chars, prev_end);
+                    while at < prev_end && matches!(chars[at], ' ' | '\t') {
+                        at += 1;
+                    }
+                    at
+                }
+            }
             Motion::FirstNonBlank => {
                 let mut at = line_start(chars, from);
                 while at < len && (chars[at] == ' ' || chars[at] == '\t') {

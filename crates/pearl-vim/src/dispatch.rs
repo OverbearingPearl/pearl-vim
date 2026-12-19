@@ -504,6 +504,19 @@ impl Vim {
                     };
                     self.begin_substitute(all, lines, buffer)
                 }
+                Code::Char(c @ ('d' | 'y'))
+                    if !key.ctrl
+                        && !key.alt
+                        && (typed.is_empty()
+                            || typed == "%"
+                            || parse_pair(&typed).is_some()
+                            || (typed.chars().all(|x| x.is_ascii_digit())
+                                && !typed.is_empty())) =>
+                {
+                    typed.push(c);
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
                 Code::Char(c)
                     if !key.ctrl
                         && !key.alt

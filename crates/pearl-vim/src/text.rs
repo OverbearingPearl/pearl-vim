@@ -87,10 +87,14 @@ pub(crate) const PAIRS: [(char, char); 5] =
 /// The pair a surround delimiter names. Either half may be typed: `(` and
 /// `)` both mean the parenthesis pair, while a quote names itself.
 pub(crate) fn pair_for(c: char) -> Option<(char, char)> {
-    PAIRS
-        .iter()
-        .copied()
-        .find(|&(open, close)| c == open || c == close)
+    match c {
+        'b' => Some(('(', ')')),
+        'B' => Some(('{', '}')),
+        _ => PAIRS
+            .iter()
+            .copied()
+            .find(|&(open, close)| c == open || c == close),
+    }
 }
 
 /// The other half of the pair under the caret. For an opener we look

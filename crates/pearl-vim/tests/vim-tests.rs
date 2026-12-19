@@ -3135,3 +3135,45 @@ fn given_a_last_ex_command_when_at_colon_arrives_then_it_runs_again() {
     keys(&mut vim, &mut buffer, "@:");
     assert_eq!(buffer.text(), "x two\nx three");
 }
+
+#[rstest]
+fn given_lines_when_plus_and_minus_arrive_then_the_caret_reaches_their_first_nonblank() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\n  two\nthree");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "+");
+    assert_eq!(buffer.caret(), 6);
+    keys(&mut vim, &mut buffer, "+");
+    assert_eq!(buffer.caret(), 10);
+    keys(&mut vim, &mut buffer, "-");
+    assert_eq!(buffer.caret(), 6);
+}
+
+#[rstest]
+fn given_brackets_when_b_alias_objects_arrive_then_they_match_like_parentheses() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("a (inner) b");
+    buffer.set_caret(4);
+    keys(&mut vim, &mut buffer, "dib");
+    assert_eq!(buffer.text(), "a () b");
+    let mut other = Vim::starting_in(Mode::Normal);
+    let mut braces = Buffer::new("a {inner} b");
+    braces.set_caret(4);
+    keys(&mut other, &mut braces, "daB");
+    assert_eq!(braces.text(), "a  b");
+}
+
+#[rstest]
+fn given_lines_when_colon_range_d_or_y_arrives_then_the_lines_go_to_the_register() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":2,3y");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(register(&vim, '"'), Some("two\nthree"));
+    assert_eq!(buffer.text(), "one\ntwo\nthree");
+    keys(&mut vim, &mut buffer, ":2,3d");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "one\n");
+    assert_eq!(register(&vim, '1'), Some("two\nthree"));
+}

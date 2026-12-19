@@ -269,6 +269,33 @@ impl Vim {
             self.remember_ex(line);
             return self.goto_line(last, buffer);
         }
+        if let Some((all, lines, verb)) = parse_line_command(line) {
+            let chars = buffer.chars_snapshot();
+            let span = if all {
+                Some((0, chars.len()))
+            } else if let Some((first, last)) = lines {
+                line_span(&chars, first, last)
+            } else {
+                Some(buffer.line_range(buffer.caret()))
+            };
+            let Some((from, to)) = span else {
+                return Outcome::Ignored;
+            };
+            let text: String = chars[from..to].iter().collect();
+            if text.is_empty() {
+                return Outcome::Ignored;
+            }
+            if verb == 'd' {
+                buffer.cut(from, to);
+                self.store_words(None, 'd', text, true, false);
+                buffer.set_caret(from.min(buffer.len_chars()));
+                buffer.clear_mark();
+            } else {
+                self.store_words(None, 'y', text, true, false);
+            }
+            self.remember_ex(line);
+            return Outcome::Handled;
+        }
         if let Some((all, lines, pattern, replacement, flags)) = parse_sub_line(line) {
             let mut query = Query::new_replace(if all { ":%s/" } else { ":s/" }, false);
             for c in pattern.chars() {
@@ -671,6 +698,31 @@ fn shift_match(found: &PatternMatch, by: usize) -> PatternMatch {
             .map(|group| group.map(|(from, to)| (from + by, to + by)))
             .collect(),
     }
+}
+
+fn parse_line_command(line: &str) -> Option<(bool, Option<(usize, usize)>, char)> {
+    let mut chars = line.chars().rev();
+    let verb = chars.next()?;
+    if !matches!(verb, 'd' | 'y') {
+        return None;
+    }
+    let prefix: String = chars.collect::<Vec<_>>().into_iter().rev().collect();
+    if prefix.is_empty() {
+        return Some((false, None, verb));
+    }
+    if prefix == "%" {
+        return Some((true, None, verb));
+    }
+    if let Some(pair) = parse_pair(&prefix) {
+        return Some((false, Some(pair), verb));
+    }
+    if prefix.chars().all(|c| c.is_ascii_digit()) {
+        let line = prefix.parse::<usize>().ok()?;
+        if line >= 1 {
+            return Some((false, Some((line, line)), verb));
+        }
+    }
+    None
 }
 
 pub(crate) fn parse_pair(text: &str) -> Option<(usize, usize)> {

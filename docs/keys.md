@@ -93,6 +93,10 @@ Vim's words are not the plain field's words: `w`, `b` and `e` treat a run of
 letters, digits and underscores as one word and a run of any other non-blank as
 another. `d3w` works as it does there.
 
+`+` and `-` move to the first non-blank of the next and previous line, and
+the pair objects also accept `ib`/`ab` for parentheses and `iB`/`aB` for
+braces. Ex takes `:d` and `:y` on a line, range or `%`.
+
 `gi` returns to the place Insert mode last stopped and starts writing there,
 and `@:` repeats the last Ex command.
 

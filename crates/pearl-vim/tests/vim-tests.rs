@@ -3043,3 +3043,39 @@ fn given_the_help_when_it_is_read_in_chinese_then_every_row_has_a_translation() 
         );
     }
 }
+
+#[rstest]
+fn given_a_wrapped_line_when_gj_and_gk_arrive_then_the_caret_moves_by_display_rows() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("abcdefgh\nxy");
+    vim.set_width(4);
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "gj");
+    assert_eq!(buffer.caret(), 4, "gj moves to the next wrapped row");
+    keys(&mut vim, &mut buffer, "gj");
+    assert_eq!(buffer.caret(), 9, "the next row starts the following line");
+    keys(&mut vim, &mut buffer, "gk");
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_a_finished_insert_when_control_a_arrives_then_the_typed_text_returns() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("");
+    keys(&mut vim, &mut buffer, "ab");
+    press(&mut vim, &mut buffer, Key::escape());
+    press(&mut vim, &mut buffer, Key::ch('a'));
+    press(&mut vim, &mut buffer, Key::ch('a').ctrl());
+    assert_eq!(buffer.text(), "abab");
+}
+
+#[rstest]
+fn given_a_cached_search_when_the_draft_changes_then_the_matches_are_recomputed() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two one");
+    keys(&mut vim, &mut buffer, "/one");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(vim.search_matches(&buffer).len(), 2);
+    buffer.insert("one ");
+    assert_eq!(vim.search_matches(&buffer).len(), 3);
+}

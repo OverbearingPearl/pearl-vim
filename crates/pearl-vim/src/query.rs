@@ -570,6 +570,25 @@ impl Vim {
         self.take_span(verb, buffer, named, &chars, span)
     }
 
+    fn matches_for(&self, buffer: &Buffer, text: &str, folded: bool) -> Vec<(usize, usize)> {
+        let revision = buffer.revision();
+        {
+            let cache = self.match_cache.borrow();
+            if cache.revision == Some(revision) && cache.text == text && cache.folded == folded {
+                return cache.matches.clone();
+            }
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let matches = Needle::of_with(text, folded).find_all(&chars);
+        *self.match_cache.borrow_mut() = MatchCache {
+            revision: Some(revision),
+            text: text.to_string(),
+            folded,
+            matches: matches.clone(),
+        };
+        matches
+    }
+
     /// The matches the host should paint: the live query while one is being
     /// typed, or the last confirmed search while highlighting is on.
     pub fn search_matches(&self, buffer: &Buffer) -> Vec<(usize, usize)> {
@@ -577,8 +596,7 @@ impl Vim {
             if query.is_empty() {
                 return Vec::new();
             }
-            let chars: Vec<char> = buffer.text().chars().collect();
-            return Needle::of(query.text()).find_all(&chars);
+            return self.matches_for(buffer, query.text(), false);
         }
         if !self.highlight {
             return Vec::new();
@@ -589,8 +607,7 @@ impl Vim {
         if query.is_empty() {
             return Vec::new();
         }
-        let chars: Vec<char> = buffer.text().chars().collect();
-        Needle::of(query.text()).find_all(&chars)
+        self.matches_for(buffer, query.text(), false)
     }
 
     /// The Insert completion candidates, for a host that shows them.
@@ -614,8 +631,7 @@ impl Vim {
         if query.is_empty() {
             return Vec::new();
         }
-        let chars: Vec<char> = buffer.text().chars().collect();
-        Needle::of(query.text()).find_all(&chars)
+        self.matches_for(buffer, query.text(), false)
     }
 
     /// Why the live query cannot be compiled, in words a host may print. A

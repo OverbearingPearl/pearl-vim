@@ -120,6 +120,11 @@ non-blank as another, which is why they live in this crate and not in
 `pearl-text`. `d3w` works as it does there: a number between the operator
 and its target is the target's count.
 
+`gj` and `gk` move by displayed rows after wrapping at the host's width; `j`
+and `k` are the logical-line version. Insert `C-a` puts back the text typed in
+the last Insert session. `C-y` and `C-e` copy the character at the caret's
+column from the line above or below.
+
 `gj` and `gk` move by screen rows while `j` and `k` keep the column the hand
 started in across shorter lines; a block mark shifts its whole line run with
 `>` or `<`. In Insert `C-y` and `C-e` copy the character at the caret's column

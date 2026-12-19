@@ -49,6 +49,10 @@ impl Vim {
             insert_completion: None,
             highlight: true,
             desired_col: None,
+            desired_visual: None,
+            last_insert: String::new(),
+            insert_run: String::new(),
+            match_cache: RefCell::new(MatchCache::default()),
         }
     }
     pub fn mode(&self) -> Mode {
@@ -95,6 +99,10 @@ impl Vim {
             insert_completion: None,
             highlight: true,
             desired_col: None,
+            desired_visual: None,
+            last_insert: String::new(),
+            insert_run: String::new(),
+            match_cache: RefCell::new(MatchCache::default()),
         }
     }
     /// How many columns a `gq` fills. A host that knows its glass sets this;

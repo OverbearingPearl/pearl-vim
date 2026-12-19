@@ -93,6 +93,11 @@ Vim's words are not the plain field's words: `w`, `b` and `e` treat a run of
 letters, digits and underscores as one word and a run of any other non-blank as
 another. `d3w` works as it does there.
 
+`gj` and `gk` move by displayed rows after wrapping at the host's width; `j`
+and `k` are the logical-line version. Insert `C-a` puts back the text typed in
+the last Insert session. `C-y` and `C-e` copy the character at the caret's
+column from the line above or below.
+
 `gj` and `gk` move by screen rows while `j` and `k` keep the column the hand
 started in across shorter lines; a block mark shifts its whole line run with
 `>` or `<`. In Insert `C-y` and `C-e` copy the character at the caret's column

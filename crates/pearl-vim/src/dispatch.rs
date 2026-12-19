@@ -151,10 +151,14 @@ impl Vim {
     pub(crate) fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         let vertical_key = !key.ctrl
             && !key.alt
-            && matches!(key.code, Code::Up | Code::Down | Code::Char('j' | 'k'));
+            && matches!(
+                key.code,
+                Code::Up | Code::Down | Code::Char('j' | 'k' | 'g')
+            );
         let count_key = !key.ctrl && !key.alt && matches!(key.code, Code::Char('0'..='9'));
         if !vertical_key && !count_key {
             self.desired_col = None;
+            self.desired_visual = None;
         }
         if self.substitute_confirm.is_some() {
             return self.confirm_substitute_key(key, buffer);
@@ -217,6 +221,9 @@ impl Vim {
         }
         if self.mode == Mode::Insert {
             if key.code == Code::Escape {
+                if !self.insert_run.is_empty() {
+                    self.last_insert = std::mem::take(&mut self.insert_run);
+                }
                 self.mode = Mode::Normal;
                 self.insert_completion = None;
                 return Outcome::Handled;
@@ -231,6 +238,7 @@ impl Vim {
                     Code::Char('p') => return self.complete_insert(true, buffer),
                     Code::Char('y') => return self.insert_line_char(buffer, true),
                     Code::Char('e') => return self.insert_line_char(buffer, false),
+                    Code::Char('a') => return self.insert_last_text(buffer),
                     Code::Char('w') => return self.insert_kill_word(buffer),
                     Code::Char('u') => return self.insert_kill_to_start(buffer),
                     Code::Char('t') => return self.insert_indent(buffer, true),
@@ -253,6 +261,7 @@ impl Vim {
             return match key.code {
                 Code::Char(c) if !key.ctrl && !key.alt => {
                     buffer.insert(&c.to_string());
+                    self.insert_run.push(c);
                     Outcome::Handled
                 }
                 _ => Outcome::Ignored,
@@ -764,8 +773,8 @@ impl Vim {
                 self.search_word(true, false, buffer)
             }
             ('g', Code::Char('n')) if !key.ctrl && !key.alt => self.goto_next_match(buffer),
-            ('g', Code::Char('j')) if !key.ctrl && !key.alt => self.vertical_move(true, buffer),
-            ('g', Code::Char('k')) if !key.ctrl && !key.alt => self.vertical_move(false, buffer),
+            ('g', Code::Char('j')) if !key.ctrl && !key.alt => self.display_move(true, buffer),
+            ('g', Code::Char('k')) if !key.ctrl && !key.alt => self.display_move(false, buffer),
             ('g', Code::Char('&')) if self.mode == Mode::Normal && !key.ctrl && !key.alt => {
                 self.repeat_substitute(true, buffer)
             }

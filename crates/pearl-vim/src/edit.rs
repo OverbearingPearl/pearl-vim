@@ -73,6 +73,119 @@ impl Vim {
         Outcome::Handled
     }
 
+    /// `gj` and `gk`: move by displayed rows after wrapping at the host's
+    /// width, keeping the screen column where possible.
+    pub(crate) fn display_move(&mut self, down: bool, buffer: &mut Buffer) -> Outcome {
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let len = chars.len();
+        let width = self.width.max(1);
+        let times = self.take_count();
+        let mut rows: Vec<(usize, usize)> = Vec::new();
+        let mut row_start = 0usize;
+        let mut used = 0usize;
+        for (at, c) in chars.iter().enumerate() {
+            if *c == '\n' {
+                rows.push((row_start, at));
+                row_start = at + 1;
+                used = 0;
+                continue;
+            }
+            let cells = unicode_width::UnicodeWidthChar::width(*c)
+                .unwrap_or(1)
+                .max(1);
+            if used > 0 && used + cells > width {
+                rows.push((row_start, at));
+                row_start = at;
+                used = 0;
+            }
+            used += cells;
+        }
+        rows.push((row_start, len));
+        if rows.is_empty() {
+            return Outcome::Ignored;
+        }
+        let caret = buffer.caret().min(len);
+        let mut row_at = rows.len() - 1;
+        for (index, (start, end)) in rows.iter().enumerate() {
+            if caret >= *start && caret < *end {
+                row_at = index;
+                break;
+            }
+            if caret == *end {
+                row_at = index;
+                if rows.get(index + 1).is_some_and(|next| next.0 == caret) {
+                    row_at = index + 1;
+                }
+                break;
+            }
+        }
+        let (row_start, _) = rows[row_at];
+        let visual_col = |from: usize, to: usize| -> usize {
+            chars[from..to.min(len)]
+                .iter()
+                .map(|c| {
+                    if *c == '\n' {
+                        0
+                    } else {
+                        unicode_width::UnicodeWidthChar::width(*c)
+                            .unwrap_or(1)
+                            .max(1)
+                    }
+                })
+                .sum()
+        };
+        let desired = self
+            .desired_visual
+            .unwrap_or_else(|| visual_col(row_start, caret));
+        let mut target_row = row_at;
+        for _ in 0..times {
+            if down {
+                if target_row + 1 < rows.len() {
+                    target_row += 1;
+                } else {
+                    break;
+                }
+            } else if target_row > 0 {
+                target_row -= 1;
+            } else {
+                break;
+            }
+        }
+        if target_row == row_at {
+            return Outcome::Ignored;
+        }
+        let (start, end) = rows[target_row];
+        let mut at = start;
+        let mut cells = 0usize;
+        while at < end && chars[at] != '\n' {
+            let cell = unicode_width::UnicodeWidthChar::width(chars[at])
+                .unwrap_or(1)
+                .max(1);
+            if cells + cell > desired {
+                break;
+            }
+            cells += cell;
+            at += 1;
+        }
+        let mark = buffer.mark();
+        buffer.set_caret(at);
+        if let Some(anchor) = mark {
+            buffer.set_mark(anchor);
+        }
+        self.desired_visual = Some(desired);
+        Outcome::Handled
+    }
+
+    /// `C-a` in Insert: put back the text typed in the last Insert session.
+    pub(crate) fn insert_last_text(&mut self, buffer: &mut Buffer) -> Outcome {
+        if self.last_insert.is_empty() {
+            return Outcome::Ignored;
+        }
+        let text = self.last_insert.clone();
+        buffer.insert(&text);
+        Outcome::Handled
+    }
+
     /// `j`, `k`, `gj` and `gk`: move by logical lines while trying to keep
     /// the column the hand started in, even across shorter lines.
     pub(crate) fn vertical_move(&mut self, down: bool, buffer: &mut Buffer) -> Outcome {

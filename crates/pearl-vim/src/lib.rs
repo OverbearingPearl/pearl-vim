@@ -55,7 +55,18 @@ pub(crate) use pearl_text::{
     Buffer, Code, Command, Key, KeyMap, Needle, Outcome, Pattern, PatternMatch, Query,
     ReplacementStyle, expand_replacement,
 };
+pub(crate) use std::cell::RefCell;
 pub(crate) use std::collections::BTreeMap;
+
+/// The last search matches, cached by draft revision and query so a host
+/// drawing every frame does not rescan the draft.
+#[derive(Debug, Clone, Default)]
+struct MatchCache {
+    revision: Option<u64>,
+    text: String,
+    folded: bool,
+    matches: Vec<(usize, usize)>,
+}
 
 /// The register a verb uses when no `"` named one.
 const UNNAMED: char = '"';
@@ -346,8 +357,16 @@ pub struct Vim {
     insert_completion: Option<InsertCompletion>,
     /// Whether the last confirmed search keeps its matches highlighted.
     highlight: bool,
-    /// The column `j`/`k` (and `gj`/`gk`) try to keep across short lines.
+    /// The column `j`/`k` try to keep across short lines.
     desired_col: Option<usize>,
+    /// The screen column `gj`/`gk` try to keep across wrapped rows.
+    desired_visual: Option<usize>,
+    /// The text typed in the last Insert session, inserted by `C-a`.
+    last_insert: String,
+    /// The text typed in the Insert session still open.
+    insert_run: String,
+    /// Matches of the last query, reused while the draft and query hold still.
+    match_cache: RefCell<MatchCache>,
 }
 
 /// A keyword completion being walked with `C-n` or `C-p` in Insert.

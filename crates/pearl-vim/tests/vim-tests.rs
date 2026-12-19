@@ -207,7 +207,7 @@ fn given_a_line_copied_on_the_last_line_when_p_arrives_then_it_opens_one_below()
     let mut buffer = Buffer::new("one\ntwo\nthree");
     buffer.set_caret(0);
     keys(&mut vim, &mut buffer, "yyGp");
-    assert_eq!(buffer.text(), "one\ntwo\nthree\none\n");
+    assert_eq!(buffer.text(), "one\ntwo\nthree\none");
 }
 
 #[rstest]
@@ -228,7 +228,7 @@ fn given_a_line_copied_into_a_register_when_it_is_put_back_from_it_then_the_unna
         "the unnamed register was written too"
     );
     keys(&mut vim, &mut buffer, "j\"ap");
-    assert_eq!(buffer.text(), "one\ntwo\none\n");
+    assert_eq!(buffer.text(), "one\ntwo\none");
 }
 
 #[rstest]

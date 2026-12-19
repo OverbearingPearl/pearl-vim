@@ -464,6 +464,11 @@ impl Vim {
     /// over the one under the caret, and the map's keys still move the caret.
     pub(crate) fn replace_key(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
         if key.code == Code::Escape {
+            let end = buffer.caret();
+            let (line_start, _) = buffer.line_range(end);
+            if end > line_start {
+                buffer.left();
+            }
             self.mode = Mode::Normal;
             return Outcome::Handled;
         }
@@ -736,7 +741,7 @@ impl Vim {
         buffer.cut(from, end);
         buffer.set_caret(from);
         buffer.insert(space);
-        buffer.set_caret(from + space.chars().count());
+        buffer.set_caret(from);
         Outcome::Handled
     }
     /// `~`: the character's case turns over and the caret moves past it.

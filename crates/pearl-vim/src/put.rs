@@ -196,6 +196,9 @@ fn put_words(
         buffer.set_caret(at);
         if below_end {
             words.to_mut().insert(0, '\n');
+            if words.ends_with('\n') {
+                words.to_mut().pop();
+            }
             at += 1;
         }
     } else if !buffer.has_mark()

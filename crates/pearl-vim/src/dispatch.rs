@@ -232,7 +232,12 @@ impl Vim {
                 if !self.insert_run.is_empty() {
                     self.last_insert = std::mem::take(&mut self.insert_run);
                 }
-                self.last_insert_pos = Some(buffer.caret());
+                let end = buffer.caret();
+                self.last_insert_pos = Some(end);
+                let (line_start, _) = buffer.line_range(end);
+                if end > line_start {
+                    buffer.left();
+                }
                 self.mode = Mode::Normal;
                 self.insert_completion = None;
                 return Outcome::Handled;

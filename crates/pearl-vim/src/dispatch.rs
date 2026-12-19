@@ -2,6 +2,7 @@
 //! `.` changes, the two-key sequences, and the table of host commands all meet
 //! here; the verbs themselves are in [`super::edit`] and [`super::query`].
 use crate::motion::Motion;
+use crate::query::parse_pair;
 use crate::text::{hold_on_line, pair_for};
 use crate::*;
 
@@ -148,6 +149,9 @@ impl Vim {
         }
     }
     pub(crate) fn handle_one(&mut self, key: Key, buffer: &mut Buffer, map: &KeyMap) -> Outcome {
+        if self.substitute_confirm.is_some() {
+            return self.confirm_substitute_key(key, buffer);
+        }
         if self.query.is_some() {
             return self.query_key(key, buffer);
         }
@@ -207,10 +211,17 @@ impl Vim {
         if self.mode == Mode::Insert {
             if key.code == Code::Escape {
                 self.mode = Mode::Normal;
+                self.insert_completion = None;
                 return Outcome::Handled;
+            }
+            let cycling = key.ctrl && !key.alt && matches!(key.code, Code::Char('n' | 'p'));
+            if !cycling {
+                self.insert_completion = None;
             }
             if key.ctrl && !key.alt {
                 match key.code {
+                    Code::Char('n') => return self.complete_insert(false, buffer),
+                    Code::Char('p') => return self.complete_insert(true, buffer),
                     Code::Char('w') => return self.insert_kill_word(buffer),
                     Code::Char('u') => return self.insert_kill_to_start(buffer),
                     Code::Char('t') => return self.insert_indent(buffer, true),
@@ -359,6 +370,12 @@ impl Vim {
                 Code::Char(name) if !key.ctrl && !key.alt => self.play(name, buffer),
                 _ => Outcome::Ignored,
             },
+            Pending::AfterG { verb, named } => match key.code {
+                Code::Char('n') if !key.ctrl && !key.alt => {
+                    self.take_next_match(verb, buffer, named)
+                }
+                _ => Outcome::Ignored,
+            },
             Pending::InsertRegister => match key.code {
                 Code::Char(name) if !key.ctrl && !key.alt => self.insert_register(name, buffer),
                 _ => Outcome::Ignored,
@@ -426,47 +443,62 @@ impl Vim {
                 _ => Outcome::Ignored,
             },
             Pending::Ex(mut typed) => match key.code {
+                Code::Up => {
+                    typed = self.recall_ex(true);
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
+                Code::Down => {
+                    typed = self.recall_ex(false);
+                    self.pending = Some(Pending::Ex(typed));
+                    Outcome::Handled
+                }
                 Code::Backspace => {
                     if typed.pop().is_some() {
+                        self.ex_history_at = self.ex_history.len();
                         self.pending = Some(Pending::Ex(typed));
                     } else {
                         self.pending = None;
                     }
                     Outcome::Handled
                 }
-                Code::Enter => {
-                    if !typed.is_empty() && typed.bytes().all(|b| b.is_ascii_digit()) {
-                        let line = typed.parse::<usize>().unwrap_or(usize::MAX);
-                        self.goto_line(line, buffer)
-                    } else {
-                        Outcome::Ignored
-                    }
-                }
+                Code::Enter => self.execute_ex_line(&typed, buffer),
                 Code::Char('/') if !key.ctrl && !key.alt => {
-                    let all = match typed.as_str() {
-                        "s" => false,
-                        "%s" => true,
-                        _ => return Outcome::Ignored,
+                    let spec = match typed.as_str() {
+                        "s" => Some((false, None)),
+                        "%s" => Some((true, None)),
+                        _ => typed
+                            .strip_suffix('s')
+                            .and_then(parse_pair)
+                            .map(|pair| (false, Some(pair))),
                     };
-                    self.begin_substitute(all, buffer)
+                    let Some((all, lines)) = spec else {
+                        return Outcome::Ignored;
+                    };
+                    self.begin_substitute(all, lines, buffer)
                 }
                 Code::Char('%') if !key.ctrl && !key.alt && typed.is_empty() => {
                     typed.push('%');
                     self.pending = Some(Pending::Ex(typed));
                     Outcome::Handled
                 }
-                Code::Char('s') if !key.ctrl && !key.alt && (typed.is_empty() || typed == "%") => {
+                Code::Char('s')
+                    if !key.ctrl
+                        && !key.alt
+                        && (typed.is_empty() || typed == "%" || parse_pair(&typed).is_some()) =>
+                {
                     typed.push('s');
                     self.pending = Some(Pending::Ex(typed));
                     Outcome::Handled
                 }
-                Code::Char(digit @ '0'..='9')
+                Code::Char(c @ ('0'..='9' | ','))
                     if !key.ctrl
                         && !key.alt
-                        && typed.len() < 8
-                        && typed.bytes().all(|b| b.is_ascii_digit()) =>
+                        && typed.len() < 12
+                        && typed.bytes().all(|b| b.is_ascii_digit() || b == b',')
+                        && (c != ',' || (!typed.is_empty() && !typed.contains(','))) =>
                 {
-                    typed.push(digit);
+                    typed.push(c);
                     self.pending = Some(Pending::Ex(typed));
                     Outcome::Handled
                 }
@@ -525,6 +557,7 @@ impl Vim {
         }
         if !key.ctrl && !key.alt {
             if let Code::Char(':') = key.code {
+                self.ex_history_at = self.ex_history.len();
                 self.pending = Some(Pending::Ex(String::new()));
                 return Outcome::Handled;
             }
@@ -687,6 +720,16 @@ impl Vim {
             ('g', Code::Char('J')) if self.mode == Mode::Normal && !key.ctrl && !key.alt => {
                 self.join_raw(buffer)
             }
+            ('g', Code::Char('*')) if !key.ctrl && !key.alt => {
+                self.search_word(false, false, buffer)
+            }
+            ('g', Code::Char('#')) if !key.ctrl && !key.alt => {
+                self.search_word(true, false, buffer)
+            }
+            ('g', Code::Char('n')) if !key.ctrl && !key.alt => self.goto_next_match(buffer),
+            ('g', Code::Char('&')) if self.mode == Mode::Normal && !key.ctrl && !key.alt => {
+                self.repeat_substitute(true, buffer)
+            }
             // `gq`: a reflow operator. The next key is its target -- another
             // `q` for this line, an object, or a motion.
             ('g', Code::Char('q')) => self.begin_prefix('q', named),
@@ -731,6 +774,12 @@ impl Vim {
                 });
                 Outcome::Handled
             }
+            (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char('g'))
+                if !key.ctrl && !key.alt =>
+            {
+                self.pending = Some(Pending::AfterG { verb, named });
+                Outcome::Handled
+            }
             (verb @ ('d' | 'c' | 'y' | 'U' | 'u' | '~'), Code::Char(c)) => {
                 let motion = Motion::target(c);
                 match motion {
@@ -770,7 +819,10 @@ impl Vim {
             return Some(self.jump_pair(buffer));
         }
         if matches!(c, '*' | '#') {
-            return Some(self.search_word(c == '#', buffer));
+            return Some(self.search_word(c == '#', true, buffer));
+        }
+        if c == '&' && self.mode == Mode::Normal {
+            return Some(self.repeat_substitute(false, buffer));
         }
         let motion = match c {
             'h' | 'l' | '0' | '$' => None, // supplied by the host's table

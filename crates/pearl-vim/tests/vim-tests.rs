@@ -1288,7 +1288,7 @@ fn given_the_caret_on_a_word_when_star_arrives_then_it_finds_the_next_word_and_n
     buffer.set_caret(4); // the first "two"
     assert_eq!(press(&mut vim, &mut buffer, Key::ch('*')), Outcome::Handled);
     assert_eq!(buffer.caret(), 12, "star finds the next occurrence");
-    assert_eq!(vim.last_query().map(|q| q.text()), Some("two"));
+    assert_eq!(vim.last_query().map(|q| q.text()), Some("\\v\\btwo\\b"));
     press(&mut vim, &mut buffer, Key::ch('n'));
     assert_eq!(buffer.caret(), 4, "n wraps around to the first one");
 }
@@ -1393,7 +1393,7 @@ fn given_a_line_with_repeats_when_colon_s_substitutes_then_that_line_changes() {
     press(&mut vim, &mut buffer, Key::escape());
     keys(&mut vim, &mut buffer, ":s/one/xxx");
     assert_eq!(press(&mut vim, &mut buffer, Key::enter()), Outcome::Handled);
-    assert_eq!(buffer.text(), "xxx two xxx\nthree one");
+    assert_eq!(buffer.text(), "one two one\nthree xxx");
 }
 
 #[rstest]
@@ -2816,4 +2816,139 @@ fn given_a_refused_pattern_when_the_query_is_live_then_the_host_gets_the_reason(
     keys(&mut vim, &mut buffer, "/\\v(");
     assert!(vim.query_error().is_some());
     assert!(vim.query_matches(&buffer).is_empty());
+}
+
+#[rstest]
+fn given_a_case_flag_when_colon_s_runs_then_matches_fold_case() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("One one ONE");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":s/one/x/i");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "x x x");
+}
+
+#[rstest]
+fn given_a_confirm_flag_when_each_match_is_answered_then_only_the_yes_ones_change() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one one");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":s/one/x/c");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert!(vim.ex_input().unwrap_or_default().contains("replace?"));
+    press(&mut vim, &mut buffer, Key::ch('y'));
+    assert_eq!(buffer.text(), "x one");
+    press(&mut vim, &mut buffer, Key::ch('n'));
+    assert_eq!(buffer.text(), "x one");
+    assert_eq!(vim.ex_input(), None);
+}
+
+#[rstest]
+fn given_a_line_range_when_colon_s_runs_then_only_those_lines_change() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\none\none");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":2,3s/one/x");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "one\nx\nx");
+}
+
+#[rstest]
+fn given_a_finished_substitute_when_ampersand_arrives_then_that_line_and_the_draft_repeat() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one one\ntwo one");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":s/one/x");
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.text(), "x x\ntwo one");
+    buffer.set_caret(8);
+    press(&mut vim, &mut buffer, Key::ch('&'));
+    assert_eq!(buffer.text(), "x x\ntwo x");
+    buffer.set_caret(0);
+    buffer.insert("one ");
+    keys(&mut vim, &mut buffer, "g&");
+    assert_eq!(buffer.text(), "x x x\ntwo x");
+}
+
+#[rstest]
+fn given_a_typed_ex_line_when_up_is_pressed_then_the_history_comes_back() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one\ntwo\nthree");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ":2");
+    press(&mut vim, &mut buffer, Key::enter());
+    press(&mut vim, &mut buffer, Key::ch(':'));
+    press(&mut vim, &mut buffer, Key::new(Code::Up));
+    assert_eq!(vim.ex_input().as_deref(), Some(":2"));
+    press(&mut vim, &mut buffer, Key::enter());
+    assert_eq!(buffer.caret(), 4);
+}
+
+#[rstest]
+fn given_sentences_when_the_sentence_keys_arrive_then_moves_and_objects_follow_them() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("One. Two! Three?");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, ")");
+    assert_eq!(buffer.caret(), 5, "the next sentence starts after the stop");
+    keys(&mut vim, &mut buffer, "(");
+    assert_eq!(buffer.caret(), 0);
+    buffer.set_caret(5);
+    keys(&mut vim, &mut buffer, "das");
+    assert_eq!(buffer.text(), "One. Three?");
+}
+
+#[rstest]
+fn given_a_word_and_a_longer_word_when_star_and_g_star_arrive_then_the_edges_differ() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("cat scatter cat");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('*'));
+    assert_eq!(buffer.caret(), 12, "star wants a whole word");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "g*");
+    assert_eq!(buffer.caret(), 5, "g* matches inside a longer word");
+    buffer.set_caret(12);
+    keys(&mut vim, &mut buffer, "g#");
+    assert_eq!(buffer.caret(), 5, "g# walks back without word edges");
+}
+
+#[rstest]
+fn given_a_last_search_when_gn_or_dgn_arrives_then_the_next_match_is_marked_or_taken() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("one two one");
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "/one");
+    press(&mut vim, &mut buffer, Key::enter());
+    keys(&mut vim, &mut buffer, "gn");
+    assert_eq!(vim.mode(), Mode::Visual);
+    assert_eq!(buffer.selection(), Some((0, 3)));
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "dgn");
+    assert_eq!(buffer.text(), " two one");
+}
+
+#[rstest]
+fn given_a_word_prefix_when_insert_control_n_and_p_arrive_then_the_draft_words_cycle() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("alpha alphabet ");
+    keys(&mut vim, &mut buffer, "alp");
+    press(&mut vim, &mut buffer, Key::ch('n').ctrl());
+    assert_eq!(buffer.text(), "alpha alphabet alpha");
+    press(&mut vim, &mut buffer, Key::ch('n').ctrl());
+    assert_eq!(buffer.text(), "alpha alphabet alphabet");
+    press(&mut vim, &mut buffer, Key::ch('p').ctrl());
+    assert_eq!(buffer.text(), "alpha alphabet alpha");
+}
+
+#[rstest]
+fn given_a_hex_number_when_control_a_arrives_then_it_steps_in_hex() {
+    let mut vim = Vim::starting_in(Mode::Normal);
+    let mut buffer = Buffer::new("0x0f");
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('a').ctrl());
+    assert_eq!(buffer.text(), "0x10");
+    press(&mut vim, &mut buffer, Key::ch('x').ctrl());
+    assert_eq!(buffer.text(), "0x0f");
 }

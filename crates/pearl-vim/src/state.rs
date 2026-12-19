@@ -32,7 +32,6 @@ impl Vim {
             history: Vec::new(),
             history_at: 0,
             query_origin: 0,
-            substitute_all: false,
             in_replacement: false,
             ring: String::new(),
             cursor: None,
@@ -41,6 +40,13 @@ impl Vim {
             width: DEFAULT_WIDTH,
             session_open: false,
             insert_once: false,
+            in_flags: false,
+            substitute_range: None,
+            last_substitute: None,
+            substitute_confirm: None,
+            ex_history: Vec::new(),
+            ex_history_at: 0,
+            insert_completion: None,
         }
     }
     pub fn mode(&self) -> Mode {
@@ -70,7 +76,6 @@ impl Vim {
             history: Vec::new(),
             history_at: 0,
             query_origin: 0,
-            substitute_all: false,
             in_replacement: false,
             ring: String::new(),
             cursor: None,
@@ -79,6 +84,13 @@ impl Vim {
             width: DEFAULT_WIDTH,
             session_open: false,
             insert_once: false,
+            in_flags: false,
+            substitute_range: None,
+            last_substitute: None,
+            substitute_confirm: None,
+            ex_history: Vec::new(),
+            ex_history_at: 0,
+            insert_completion: None,
         }
     }
     /// How many columns a `gq` fills. A host that knows its glass sets this;

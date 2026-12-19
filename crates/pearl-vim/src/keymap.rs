@@ -85,8 +85,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ),
         ("o|O", "open a line below and above"),
         (
-            "C-w|C-u|C-r",
-            "in Insert, erase a word or to the line's start, put a register; C-o runs one Normal command, C-t/C-d indent",
+            "C-w|C-u|C-r|C-n|C-p",
+            "Insert: erase word/line start, register, complete; C-o command, C-t/C-d indent",
         ),
         ("Esc", "stop writing"),
         ("h|j|k|l", "one character left, down, up, right"),
@@ -105,28 +105,29 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         (";|,", "repeat the last find, or go the other way"),
         (
             "/|?",
-            "search forward or back; start the query with \\v for a pattern, Enter confirms, Esc cancels",
+            "search forward or back; \\v pattern, Enter keeps, Esc cancels",
         ),
-        ("n|N", "find the query again, going the other way with N"),
-        ("M-p|M-n", "in a search, recall older or newer queries"),
+        (
+            "n|N|gn|M-p|M-n",
+            "find again; gn marks next match; M-p/M-n recall",
+        ),
         (
             ":{line}",
-            "put the caret on the first character of that line",
+            "line jump; :a,b ranges; Up/Down recall Ex history",
         ),
         (
             ":s/old/new|:%s/old/new",
-            "replace every match on this line or in the whole draft",
+            "replace on line/range/draft; /c /i",
         ),
         ("m{a-z}", "plant a mark the caret can come back to"),
         ("`{a-z}|'{a-z}", "jump to a mark, or to its line's start"),
-        ("''|``", "go back to the last jump, the way C-o does"),
         (
-            "C-o|C-i",
-            "walk back and forward through jumps; Tab is C-i in Normal",
+            "C-o|C-i|''|``",
+            "walk jumps back and forward; quotes return to the last jump",
         ),
         (
-            "i|a + w|W|p|\"|'|(|[|{",
-            "inner or around a word, WORD, paragraph or pair, after a verb or in Visual",
+            "i|a + w|W|p|s|\"|'|(|[|{",
+            "inner/around word, WORD, sentence, paragraph or pair; after a verb or Visual",
         ),
         (
             "ys + object + pair",
@@ -135,31 +136,30 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
         ("ds + pair", "take away the pair at the caret: ds(, ds\""),
         ("cs + old + new", "change one pair into another: cs\"'"),
         ("%", "hop to the other half of the pair under the caret"),
-        ("*|#", "search the word under the caret, forward or back"),
+        (
+            "*|#|g*|g#",
+            "search the word under the caret, whole or inside a word",
+        ),
         (
             ">>|<<",
             "indent or outdent the line, the count of lines, or the marked lines",
         ),
-        ("{ | }", "the start of the previous and the next paragraph"),
+        ("(|)|{ | }", "start of previous/next sentence and paragraph"),
         (
             "C-a|C-x",
             "add to or take from the number at the caret; a count is the amount",
         ),
-        ("J", "join the next line onto this one"),
-        ("gJ", "join lines without adding or removing spaces"),
-        ("r{char}", "replace the character under the caret"),
+        ("J|gJ", "join the next line, with or without adding spaces"),
+        ("r{char}|R", "replace one character or write over in place"),
         (
-            "R",
-            "write over characters in place; Backspace steps back, Esc leaves",
+            "~|gU|gu|g~",
+            "change the case of a character, motion, object, line or mark",
         ),
-        ("~", "turn the character's case over"),
-        ("s", "erase under the caret and write there"),
         (
-            "D|C",
-            "take the words to the line's end, and write after them",
+            "s|D|C",
+            "erase under the caret or to line end, and write there",
         ),
         ("gg|G", "the start and the end of the draft"),
-        ("x|X", "erase under and before the caret"),
         ("dd|cc|yy", "take, change and copy the line"),
         (
             "p|P",
@@ -182,27 +182,28 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "U|u|~|x",
             "in Visual, upper, lower, toggle case or delete the mark",
         ),
-        ("dh|dl|d0", "erase left, right or back to the line's start"),
+        (
+            "x|X|dh|dl|d0",
+            "erase under/before the caret, left, right or to line start",
+        ),
         (
             "C-v",
             "mark a rectangle; o swaps its corners, I/A write on every line",
         ),
         ("gv", "mark the last selection again, in the same mode"),
         (
-            "gU|gu|g~",
-            "upper, lower, or turn over the case of a motion, object, line or mark",
-        ),
-        (
             "gq",
             "reflow a motion, object, line (gqq) or mark into the host's width",
         ),
-        (".", "do the last change again, with a count of your own"),
+        (
+            ".|&|g&",
+            "do the last change or substitute again, line or draft",
+        ),
         ("u", "undo"),
         ("C-r", "put back what undo took"),
         (
-            "C-j",
-            "break the line, where the terminal tells it from C-m",
+            "Tab|C-j",
+            "Tab leaves the words, Esc puts them down; C-j breaks the line",
         ),
-        ("Tab", "leave the words; Esc then puts them down"),
     ]
 }

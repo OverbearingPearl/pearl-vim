@@ -154,6 +154,7 @@ pub(crate) fn object_span(
         'w' => word_span(chars, caret, inner),
         'W' => big_word_span(chars, caret, inner, count),
         'p' => paragraph_span(chars, caret, inner),
+        's' => sentence_span(chars, caret, inner),
         _ => {
             let (open, close) = pair_for(object)?;
             paired_span(chars, caret, open, close, inner)
@@ -474,4 +475,111 @@ pub(crate) fn hold_on_line(text: &str, at: usize) -> usize {
     } else {
         at
     }
+}
+
+fn sentence_stop(c: char) -> bool {
+    matches!(c, '.' | '!' | '?')
+}
+
+/// Where the sentence beginning at or after `from` ends: just after its
+/// closing stop, or at the end of the draft when there is none. A stop inside
+/// a word or before a letter does not close a sentence.
+pub(crate) fn sentence_end(chars: &[char], from: usize) -> usize {
+    let mut at = from.min(chars.len());
+    while at < chars.len() {
+        if sentence_stop(chars[at]) {
+            let after = at + 1;
+            if after == chars.len() || chars[after].is_whitespace() {
+                return after;
+            }
+        }
+        at += 1;
+    }
+    chars.len()
+}
+
+/// Where the sentence holding `from` starts: just after the previous closing
+/// stop, at its first non-blank.
+pub(crate) fn sentence_start(chars: &[char], from: usize) -> usize {
+    let from = from.min(chars.len());
+    let mut at = from;
+    while at > 0 {
+        at -= 1;
+        if sentence_stop(chars[at]) {
+            let after = at + 1;
+            if after < chars.len() && !chars[after].is_whitespace() {
+                continue;
+            }
+            if chars[after..from].iter().all(|c| c.is_whitespace()) {
+                if from < chars.len() && !chars[from].is_whitespace() {
+                    let mut start = after;
+                    while start < chars.len() && chars[start].is_whitespace() {
+                        start += 1;
+                    }
+                    return start.min(from);
+                }
+                continue;
+            }
+            let mut start = after;
+            while start < chars.len() && chars[start].is_whitespace() {
+                start += 1;
+            }
+            return start.min(from);
+        }
+    }
+    let mut start = 0;
+    while start < chars.len() && chars[start].is_whitespace() {
+        start += 1;
+    }
+    start
+}
+
+/// The sentence the caret sits in. `is` leaves trailing whitespace out; `as`
+/// takes it along, as vim's sentence objects do.
+pub(crate) fn sentence_span(chars: &[char], caret: usize, inner: bool) -> Option<(usize, usize)> {
+    if chars.is_empty() {
+        return None;
+    }
+    let at = caret.min(chars.len().saturating_sub(1));
+    let from = sentence_start(chars, at);
+    let mut to = sentence_end(chars, from);
+    if inner {
+        while to > from && chars[to - 1].is_whitespace() {
+            to -= 1;
+        }
+    } else {
+        while to < chars.len() && chars[to].is_whitespace() {
+            to += 1;
+        }
+    }
+    (from < to).then_some((from, to))
+}
+
+/// `)` or `(`: the next or previous sentence's first non-blank.
+pub(crate) fn sentence_forward(chars: &[char], from: usize) -> usize {
+    let len = chars.len();
+    let from = from.min(len);
+    if from >= len {
+        return len;
+    }
+    let mut at = sentence_end(chars, from);
+    while at < len && chars[at].is_whitespace() {
+        at += 1;
+    }
+    at.min(len)
+}
+
+pub(crate) fn sentence_backward(chars: &[char], from: usize) -> usize {
+    let from = from.min(chars.len());
+    if from == 0 {
+        return 0;
+    }
+    let current = sentence_start(chars, from);
+    if current < from {
+        return current;
+    }
+    if current == 0 {
+        return 0;
+    }
+    sentence_start(chars, current - 1)
 }

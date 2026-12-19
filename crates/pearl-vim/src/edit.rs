@@ -6,6 +6,73 @@ use crate::text::*;
 use crate::*;
 
 impl Vim {
+    /// `C-n` and `C-p` in Insert: walk the words in the draft that begin
+    /// with the word before the caret. The first press completes from the
+    /// draft's words; another press cycles, forward or back.
+    pub(crate) fn complete_insert(&mut self, backwards: bool, buffer: &mut Buffer) -> Outcome {
+        if let Some(mut state) = self.insert_completion.take() {
+            let len = state.candidates.len();
+            if len == 0 {
+                return Outcome::Ignored;
+            }
+            state.at = if backwards {
+                (state.at + len - 1) % len
+            } else {
+                (state.at + 1) % len
+            };
+            let candidate = state.candidates[state.at].clone();
+            buffer.cut(state.start, buffer.caret());
+            buffer.set_caret(state.start);
+            buffer.insert(&candidate);
+            self.insert_completion = Some(state);
+            return Outcome::Handled;
+        }
+        let chars: Vec<char> = buffer.text().chars().collect();
+        let caret = buffer.caret().min(chars.len());
+        let word_char = |c: char| c.is_alphanumeric() || c == '_';
+        let mut start = caret;
+        while start > 0 && word_char(chars[start - 1]) {
+            start -= 1;
+        }
+        if start == caret {
+            return Outcome::Ignored;
+        }
+        let prefix: String = chars[start..caret].iter().collect();
+        let mut candidates = Vec::new();
+        let mut at = 0;
+        while at < chars.len() {
+            if !word_char(chars[at]) {
+                at += 1;
+                continue;
+            }
+            let run_start = at;
+            while at < chars.len() && word_char(chars[at]) {
+                at += 1;
+            }
+            let word: String = chars[run_start..at].iter().collect();
+            if word != prefix && word.starts_with(&prefix) && !candidates.contains(&word) {
+                candidates.push(word);
+            }
+        }
+        if candidates.is_empty() {
+            return Outcome::Ignored;
+        }
+        if backwards {
+            candidates.reverse();
+        }
+        let candidate = candidates[0].clone();
+        buffer.cut(start, caret);
+        buffer.set_caret(start);
+        buffer.insert(&candidate);
+        self.insert_completion = Some(InsertCompletion {
+            start,
+            prefix,
+            candidates,
+            at: if backwards { 0 } else { 0 },
+        });
+        Outcome::Handled
+    }
+
     /// `C-w` in Insert: take the word before the caret away, with the blanks
     /// between them, stopping at the line's start.
     pub(crate) fn insert_kill_word(&mut self, buffer: &mut Buffer) -> Outcome {
@@ -320,35 +387,79 @@ impl Vim {
         let chars: Vec<char> = buffer.text().chars().collect();
         let caret = buffer.caret().min(chars.len());
         let (line_start, line_end) = buffer.line_range(caret);
-        let mut at = caret;
-        while at < line_end && !chars[at].is_ascii_digit() {
-            at += 1;
+        let mut tokens: Vec<(usize, usize, usize, usize, bool, bool, bool)> = Vec::new();
+        let mut scan = line_start;
+        while scan < line_end {
+            let c = chars[scan];
+            let hex = c == '0'
+                && matches!(chars.get(scan + 1), Some('x' | 'X'))
+                && chars.get(scan + 2).is_some_and(|c| c.is_ascii_hexdigit());
+            if !c.is_ascii_digit() && !hex {
+                scan += 1;
+                continue;
+            }
+            if hex {
+                let upper = chars[scan + 1] == 'X';
+                let digits_start = scan + 2;
+                let mut end = digits_start;
+                while end < line_end && chars[end].is_ascii_hexdigit() {
+                    end += 1;
+                }
+                tokens.push((scan, end, digits_start, end, true, upper, true));
+                scan = end;
+                continue;
+            }
+            if !c.is_ascii_digit() {
+                scan += 1;
+                continue;
+            }
+            let digits_start = scan;
+            let mut end = scan;
+            while end < line_end && chars[end].is_ascii_digit() {
+                end += 1;
+            }
+            tokens.push((scan, end, digits_start, end, false, false, false));
+            scan = end;
         }
-        if at >= line_end {
+        let token = tokens
+            .iter()
+            .find(|(start, end, ..)| *start <= caret && caret < *end)
+            .or_else(|| tokens.iter().find(|(start, ..)| *start >= caret))
+            .or_else(|| tokens.last());
+        let Some(&(start, end, digits_start, digits_end, is_hex, upper, _)) = token else {
             return Outcome::Ignored;
-        }
-        let first = at;
-        while at < line_end && chars[at].is_ascii_digit() {
-            at += 1;
-        }
-        let last = at;
-        let negative = first > line_start && chars[first - 1] == '-';
-        let from = if negative { first - 1 } else { first };
-        let digits: String = chars[first..last].iter().collect();
-        let value = digits.parse::<isize>().unwrap_or(0);
+        };
+        let negative = start > line_start && chars[start - 1] == '-';
+        let from = if negative { start - 1 } else { start };
+        let digits: String = chars[digits_start..digits_end].iter().collect();
+        let value = if is_hex {
+            isize::from_str_radix(&digits, 16).unwrap_or(0)
+        } else {
+            digits.parse::<isize>().unwrap_or(0)
+        };
         let next = if negative {
             value.saturating_sub(amount)
         } else {
             value.saturating_add(amount)
         };
-        let width = last - first;
-        let text = if next < 0 {
+        let width = digits_end - digits_start;
+        let text = if is_hex {
+            let mut body = if next < 0 {
+                format!("-0x{:0>width$x}", next.unsigned_abs(), width = width)
+            } else {
+                format!("0x{:0>width$x}", next, width = width)
+            };
+            if upper {
+                body = body.to_uppercase();
+            }
+            body
+        } else if next < 0 {
             let body = next.unsigned_abs().to_string();
             format!("-{:0>width$}", body, width = width.saturating_sub(1))
         } else {
             format!("{:0>width$}", next, width = width)
         };
-        buffer.cut(from, last);
+        buffer.cut(from, end);
         buffer.set_caret(from);
         buffer.insert(&text);
         // Leave the caret on the number, as vim does, so a replay of `C-a`

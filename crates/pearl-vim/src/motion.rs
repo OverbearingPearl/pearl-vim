@@ -22,6 +22,10 @@ pub(crate) enum Motion {
     ParagraphForward,
     /// `{`: the first line of the previous paragraph.
     ParagraphBackward,
+    /// `)`: the start of the next sentence.
+    SentenceForward,
+    /// `(`: the start of the previous sentence.
+    SentenceBackward,
 }
 
 impl Motion {
@@ -40,6 +44,8 @@ impl Motion {
             '0' => Self::LineStart,
             '{' => Self::ParagraphBackward,
             '}' => Self::ParagraphForward,
+            '(' => Self::SentenceBackward,
+            ')' => Self::SentenceForward,
             _ => return None,
         })
     }
@@ -154,6 +160,8 @@ impl Motion {
             Motion::LineEnd => line_end(chars, from),
             Motion::ParagraphForward => paragraph_forward(chars, from),
             Motion::ParagraphBackward => paragraph_backward(chars, from),
+            Motion::SentenceForward => crate::text::sentence_forward(chars, from),
+            Motion::SentenceBackward => crate::text::sentence_backward(chars, from),
             Motion::FirstNonBlank => {
                 let mut at = line_start(chars, from);
                 while at < len && (chars[at] == ' ' || chars[at] == '\t') {

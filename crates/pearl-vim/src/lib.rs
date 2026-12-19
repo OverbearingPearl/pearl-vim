@@ -52,53 +52,10 @@ mod visual;
 pub use keymap::{help, insert, normal, unreachable};
 
 pub(crate) use pearl_text::{
-    Buffer, Code, Command, Key, KeyMap, Outcome, Pattern, Query, find, find_all,
+    Buffer, Code, Command, Key, KeyMap, Needle, Outcome, Pattern, PatternMatch, Query,
+    ReplacementStyle, expand_replacement,
 };
 pub(crate) use std::collections::BTreeMap;
-
-/// A query's matches, with the `\v` prefix opting into the shared lite
-/// dialect. The prefix stays in the query text so the host draws the mark;
-/// only the matching code strips it. A pattern the dialect refuses matches
-/// nothing -- it never falls back to reading the meta characters literally,
-/// which would move the caret to a place the hand did not ask for.
-pub(crate) enum Needle {
-    Literal(Vec<char>),
-    Pattern(Pattern),
-    Invalid,
-}
-
-impl Needle {
-    pub(crate) fn of(text: &str) -> Self {
-        match text.strip_prefix("\\v") {
-            Some(source) => match Pattern::compile(source) {
-                Ok(pattern) => Self::Pattern(pattern),
-                Err(_) => Self::Invalid,
-            },
-            None => Self::Literal(text.chars().collect()),
-        }
-    }
-
-    pub(crate) fn find(
-        &self,
-        chars: &[char],
-        from: usize,
-        backward: bool,
-    ) -> Option<(usize, usize)> {
-        match self {
-            Self::Literal(needle) => find(chars, needle, from, backward),
-            Self::Pattern(pattern) => pattern.find(chars, from, backward),
-            Self::Invalid => None,
-        }
-    }
-
-    pub(crate) fn find_all(&self, chars: &[char]) -> Vec<(usize, usize)> {
-        match self {
-            Self::Literal(needle) => find_all(chars, needle),
-            Self::Pattern(pattern) => pattern.find_all(chars),
-            Self::Invalid => Vec::new(),
-        }
-    }
-}
 
 /// The register a verb uses when no `"` named one.
 const UNNAMED: char = '"';
@@ -286,6 +243,8 @@ enum Pending {
     Replace,
     /// `@`, waiting for the register to play.
     Play,
+    /// An operator then `g`: waiting for `n` to act on the next search match.
+    AfterG { verb: char, named: Option<char> },
     /// Insert `C-r`: waiting for the register whose words go in.
     InsertRegister,
     /// `ys`: the target to wrap, then a delimiter.
@@ -353,8 +312,6 @@ pub struct Vim {
     history_at: usize,
     /// Where the caret stood when the query began, to come back to on escape.
     query_origin: usize,
-    /// A substitution reaches the caret's line, or the whole draft with `%`.
-    substitute_all: bool,
     /// Which half of a substitution the hand is filling in.
     in_replacement: bool,
     /// What `pearl_text::execute` yanks into: the words a motion's kill took,
@@ -374,6 +331,46 @@ pub struct Vim {
     session_open: bool,
     /// `C-o` in Insert: one Normal command, then back to writing.
     insert_once: bool,
+    /// Flags are being typed after the closing slash of `:s`.
+    in_flags: bool,
+    /// The character range a substitution covers, measured when it began.
+    substitute_range: Option<(usize, usize)>,
+    /// The last substitution, for `&` and `g&`.
+    last_substitute: Option<Query>,
+    /// A `c` substitution waiting for y/n/a/q on each match.
+    substitute_confirm: Option<ConfirmState>,
+    /// Ex lines finished, oldest first, recalled with Up and Down.
+    ex_history: Vec<String>,
+    ex_history_at: usize,
+    /// The keyword completion being walked in Insert.
+    insert_completion: Option<InsertCompletion>,
+}
+
+/// A keyword completion being walked with `C-n` or `C-p` in Insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InsertCompletion {
+    start: usize,
+    prefix: String,
+    candidates: Vec<String>,
+    at: usize,
+}
+
+/// One match waiting for confirmation in a `:s///c` substitution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConfirmStep {
+    from: usize,
+    to: usize,
+    replacement: String,
+}
+
+/// The state of a `c` substitution: the matches in the original draft, the
+/// next one to answer for, and how far earlier writes have shifted the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConfirmState {
+    steps: Vec<ConfirmStep>,
+    next: usize,
+    delta: isize,
+    origin: usize,
 }
 
 impl Default for Vim {

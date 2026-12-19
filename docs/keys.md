@@ -93,6 +93,19 @@ Vim's words are not the plain field's words: `w`, `b` and `e` treat a run of
 letters, digits and underscores as one word and a run of any other non-blank as
 another. `d3w` works as it does there.
 
+`(` and `)` move to the previous and next sentence, and `is`/`as` take a
+sentence as a text object. `g*` and `g#` search the word under the caret
+without word edges, while `*` and `#` keep them. `gn` marks the next match of
+the last search and also works after an operator (`dgn`, `cgn`).
+
+In Insert, `C-n` and `C-p` complete the word before the caret from the words
+already in the draft. `:s` takes a line range (`:2,5s/old/new`), the flags
+`c` (confirm each match with y, n, a, l or q) and `i` (fold case), and keeps
+the completed command in a history walked with Up and Down. `&` repeats the
+last substitution on the caret's line and `g&` on the whole draft. `C-a` and
+`C-x` understand `0x` hexadecimal numbers as well as decimals and negative
+numbers.
+
 `{` and `}` step to the first line of the previous and next paragraph, and an
 operator takes the span across them. Both are jumps. `C-a` and `C-x` add to and
 take from the first number on the caret's line; a count is the amount, a leading

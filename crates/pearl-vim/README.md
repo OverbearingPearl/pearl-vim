@@ -190,7 +190,9 @@ this family; `config/ci.toml` is this repository's own.
 
 - **Built on:** [pearl-text](https://crates.io/crates/pearl-text) -- the buffer
   and the key vocabulary live there.
-- **Used by:** [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground)
-  and the editor surface in [pearl-agent](https://crates.io/crates/pearl-agent).
+- **Used by:** [pearl-input](https://crates.io/crates/pearl-input),
+  [pearl-ui](https://crates.io/crates/pearl-ui) in
+  [pearl-agent](https://crates.io/crates/pearl-agent), and
+  [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground).
 
 See [the family map](https://github.com/OverbearingPearl/pearl-agent#the-family) for the whole set.

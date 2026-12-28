@@ -18,9 +18,10 @@ pub fn insert() -> KeyMap {
         (Key::new(Code::Home), Command::LineStart),
         (Key::new(Code::End), Command::LineEnd),
         // The one chord Insert needs a host for: a terminal and a process are
-        // the host's, so the key names the verb and the words stay put. `M-E`
-        // is outside vim's own vocabulary, so no vim key changes meaning.
-        (Key::ch('E').alt(), Command::ExternalEditor),
+        // the host's, so the key names the verb and the words stay put. `C-g`
+        // is unused in Insert, and it holds no Option key, which a mac
+        // composes into an accent before the terminal ever sees a key.
+        (Key::ch('g').ctrl(), Command::ExternalEditor),
         (Key::escape(), Command::Normal),
     ] {
         map = map.bind(key, command);
@@ -93,8 +94,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "Insert: erase word/line start, register, complete; C-o command, C-t/C-d indent",
         ),
         (
-            "M-E",
-            "edit the draft in the system editor; a host runs $VISUAL or $EDITOR",
+            "C-g",
+            "Insert: edit the draft in the system editor; a host runs $VISUAL or $EDITOR",
         ),
         ("Esc", "stop writing"),
         ("h|j|k|l", "one character left, down, up, right"),
@@ -223,7 +224,7 @@ pub fn help_zh() -> Vec<(&'static str, &'static str)> {
         "在这里写：光标后、行首和行尾",
         "在下方或上方开一行",
         "插入模式：删词/行首、寄存器、补全；C-o 执行命令，C-t/C-d 缩进",
-        "在系统编辑器中编辑草稿；由宿主运行 $VISUAL 或 $EDITOR",
+        "插入模式：在系统编辑器中编辑草稿；由宿主运行 $VISUAL 或 $EDITOR",
         "停止写入",
         "左、下、上、右移动一个字符",
         "下一个/上一个词、行首、行尾、第一个非空白",

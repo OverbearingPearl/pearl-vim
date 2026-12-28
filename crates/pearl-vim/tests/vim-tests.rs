@@ -3179,13 +3179,13 @@ fn given_lines_when_colon_range_d_or_y_arrives_then_the_lines_go_to_the_register
 }
 
 #[rstest]
-fn given_insert_mode_when_alt_shift_e_arrives_then_the_host_is_asked_for_the_editor() {
+fn given_insert_mode_when_c_g_arrives_then_the_host_is_asked_for_the_editor() {
     let mut vim = Vim::typing();
     let mut buffer = Buffer::new("words to edit");
     assert_eq!(
-        press(&mut vim, &mut buffer, Key::ch('E').alt()),
+        press(&mut vim, &mut buffer, Key::ch('g').ctrl()),
         Outcome::Host(Command::ExternalEditor),
-        "M-E did not name the external editor"
+        "C-g did not name the external editor"
     );
     assert_eq!(
         buffer.text(),

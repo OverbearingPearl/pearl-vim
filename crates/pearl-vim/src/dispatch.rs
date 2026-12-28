@@ -1011,7 +1011,7 @@ impl Vim {
         named: Option<char>,
     ) -> Outcome {
         match command {
-            Command::Submit | Command::Leave => Outcome::Host(command),
+            Command::Submit | Command::Leave | Command::ExternalEditor => Outcome::Host(command),
             Command::Cancel => {
                 buffer.clear_mark();
                 self.leave_lines();

@@ -3177,3 +3177,19 @@ fn given_lines_when_colon_range_d_or_y_arrives_then_the_lines_go_to_the_register
     assert_eq!(buffer.text(), "one\n");
     assert_eq!(register(&vim, '1'), Some("two\nthree"));
 }
+
+#[rstest]
+fn given_insert_mode_when_alt_e_arrives_then_the_host_is_asked_for_the_editor() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("words to edit");
+    assert_eq!(
+        press(&mut vim, &mut buffer, Key::ch('e').alt()),
+        Outcome::Host(Command::ExternalEditor),
+        "M-e did not name the external editor"
+    );
+    assert_eq!(
+        buffer.text(),
+        "words to edit",
+        "the editor changed the words instead of asking the host"
+    );
+}

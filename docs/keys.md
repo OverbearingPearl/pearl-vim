@@ -30,7 +30,10 @@ In Insert, `C-w` erases the word before the caret and `C-u` everything back
 to the line's start; `C-r{register}` puts a register's words at the caret,
 `C-t` and `C-d` add or remove one indent unit on the line, and `C-o` runs a
 single Normal command before writing resumes. An Insert or Replace session is
-one undo step, and each Normal command is one too. `Esc` leaves a Visual mark
+one undo step, and each Normal command is one too. `M-e` hands the draft to
+the person's own editor, returning `Outcome::Host(Command::ExternalEditor)`;
+the process and the terminal are the host's, and the words stay put until it
+brings them back. `Esc` leaves a Visual mark
 without ending the session; while a count or a sequence is half typed it
 cancels only that much and leaves the host's Cancel for a bare Normal escape.
 

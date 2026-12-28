@@ -18,8 +18,9 @@ pub fn insert() -> KeyMap {
         (Key::new(Code::Home), Command::LineStart),
         (Key::new(Code::End), Command::LineEnd),
         // The one chord Insert needs a host for: a terminal and a process are
-        // the host's, so the key names the verb and the words stay put.
-        (Key::ch('e').alt(), Command::ExternalEditor),
+        // the host's, so the key names the verb and the words stay put. `M-E`
+        // is outside vim's own vocabulary, so no vim key changes meaning.
+        (Key::ch('E').alt(), Command::ExternalEditor),
         (Key::escape(), Command::Normal),
     ] {
         map = map.bind(key, command);
@@ -92,7 +93,7 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
             "Insert: erase word/line start, register, complete; C-o command, C-t/C-d indent",
         ),
         (
-            "M-e",
+            "M-E",
             "edit the draft in the system editor; a host runs $VISUAL or $EDITOR",
         ),
         ("Esc", "stop writing"),

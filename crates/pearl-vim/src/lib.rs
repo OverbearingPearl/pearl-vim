@@ -38,6 +38,7 @@
 //! `y`, `>`, `<`) are the editor's: a two-key verb cannot be rebound one half
 //! at a time, and pretending otherwise would leave a table that lies.
 
+mod class;
 mod dispatch;
 mod edit;
 mod keymap;

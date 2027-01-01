@@ -3193,3 +3193,131 @@ fn given_insert_mode_when_c_g_arrives_then_the_host_is_asked_for_the_editor() {
         "the editor changed the words instead of asking the host"
     );
 }
+
+#[rstest]
+fn given_han_words_when_w_arrives_then_the_run_of_han_is_one_word_and_the_mark_its_own() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好，世界。");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 2, "w did not take the two han as one word");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 3, "w did not stop on the comma");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 5, "w did not stop on the full stop");
+}
+
+#[rstest]
+fn given_a_han_word_and_latin_when_w_arrives_then_the_scripts_are_two_words() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("中文abc");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 2, "w did not stop where the latin begins");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 4, "w did not land on the last latin letter");
+}
+
+#[rstest]
+fn given_han_with_a_digit_between_when_w_arrives_then_the_digit_is_its_own_word() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好1吗");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 2, "w did not stop on the digit");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(
+        buffer.caret(),
+        3,
+        "w did not stop on the han after the digit"
+    );
+}
+
+#[rstest]
+fn given_han_kana_and_hangul_when_w_arrives_then_each_script_is_its_own_word() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好かな한글");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 2, "w did not stop where the kana begins");
+    press(&mut vim, &mut buffer, Key::ch('w'));
+    assert_eq!(buffer.caret(), 4, "w did not stop where the hangul begins");
+}
+
+#[rstest]
+fn given_a_han_word_when_yiw_arrives_then_the_whole_run_is_copied() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好，世界。");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "yiw");
+    assert_eq!(register(&vim, '"'), Some("你好"));
+    assert_eq!(buffer.text(), "你好，世界。");
+}
+
+#[rstest]
+fn given_han_and_latin_when_yiw_arrives_then_only_the_han_is_copied() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("中文abc");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "yiw");
+    assert_eq!(register(&vim, '"'), Some("中文"));
+    assert_eq!(buffer.text(), "中文abc");
+}
+
+#[rstest]
+fn given_han_kana_when_yiw_arrives_then_the_kana_word_is_copied_alone() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("かなカナ");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "yiw");
+    assert_eq!(register(&vim, '"'), Some("かな"));
+    assert_eq!(buffer.text(), "かなカナ");
+}
+
+#[rstest]
+fn given_han_words_when_b_arrives_then_the_caret_walks_the_marks_back() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好，世界。");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(5);
+    press(&mut vim, &mut buffer, Key::ch('b'));
+    assert_eq!(
+        buffer.caret(),
+        3,
+        "b did not stop on the start of the han word"
+    );
+    press(&mut vim, &mut buffer, Key::ch('b'));
+    assert_eq!(buffer.caret(), 2, "b did not stop on the comma");
+    press(&mut vim, &mut buffer, Key::ch('b'));
+    assert_eq!(buffer.caret(), 0, "b did not stop on the first han");
+}
+
+#[rstest]
+fn given_han_words_when_e_arrives_then_the_caret_ends_the_run() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好，世界。");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    press(&mut vim, &mut buffer, Key::ch('e'));
+    assert_eq!(buffer.caret(), 1, "e did not end the han run");
+    press(&mut vim, &mut buffer, Key::ch('e'));
+    assert_eq!(buffer.caret(), 2, "e did not end the comma");
+}
+
+#[rstest]
+fn given_a_han_word_when_daw_arrives_then_the_word_and_the_mark_stay_apart() {
+    let mut vim = Vim::typing();
+    let mut buffer = Buffer::new("你好，世界。");
+    press(&mut vim, &mut buffer, Key::escape());
+    buffer.set_caret(0);
+    keys(&mut vim, &mut buffer, "daw");
+    assert_eq!(buffer.text(), "，世界。");
+    assert_eq!(register(&vim, '"'), Some("你好"));
+}

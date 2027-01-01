@@ -45,18 +45,23 @@ fn real_vim(initial: &str, caret: usize, keys: &str) -> Option<VimOutcome> {
         }
         remaining -= len + 1;
     }
+    let byte_col = lines[cursor_line - 1]
+        .chars()
+        .take(cursor_col)
+        .map(char::len_utf8)
+        .sum::<usize>();
     let out_path = output.to_string_lossy().to_string();
     let status = Command::new("vim")
         .args(["-Nu", "NONE", "-n", "-es", "-i", "NONE"])
         .arg(&input)
         .args(["-c", "set encoding=utf-8"])
         .arg("-c")
-        .arg(format!("call cursor({}, {})", cursor_line, cursor_col + 1))
+        .arg(format!("call cursor({}, {})", cursor_line, byte_col + 1))
         .arg("-c")
         .arg(format!("normal! {keys}"))
         .arg("-c")
         .arg(format!(
-            "call writefile([line('.') . ',' . col('.')] + getline(1, '$'), '{}')",
+            "call writefile([line('.') . ',' . charcol('.')] + getline(1, '$'), '{}')",
             out_path
         ))
         .args(["-c", "qa!"])
@@ -160,4 +165,50 @@ fn vim_oracle_linewise_put_and_change_edges() {
     oracle("one two three", 0, "D");
     oracle("one two three", 0, "wdwP");
     oracle("one two\nthree", 0, "J");
+}
+
+#[test]
+fn vim_oracle_cjk_word_motions_and_objects() {
+    oracle("你好，世界。", 0, "w");
+    oracle("你好，世界。", 0, "ww");
+    oracle("你好，世界。", 0, "www");
+    oracle("你好，世界。", 0, "e");
+    oracle("你好，世界。", 0, "ee");
+    oracle("你好，世界。", 5, "b");
+    oracle("你好，世界。", 5, "bb");
+    oracle("中文abc", 0, "w");
+    oracle("中文abc", 0, "ww");
+    oracle("中文abc", 0, "e");
+    oracle("中文abc", 0, "ee");
+    oracle("中文abc", 0, "yiw");
+    oracle("你好，世界。", 0, "yiw");
+    oracle("你好，世界。", 0, "viwd");
+    oracle("你好，世界。", 0, "daw");
+    oracle("你好，世界。", 0, "w~");
+    oracle("你好，世界。", 0, "c2wX\x1b");
+    oracle("你好1吗", 0, "w");
+    oracle("你好1吗", 0, "ww");
+    oracle("2001年", 0, "w");
+    oracle("你好かな", 0, "w");
+    oracle("你好かな", 0, "ww");
+    oracle("你好한글", 0, "w");
+    oracle("你好한글", 0, "ww");
+    oracle("かなカナ", 0, "yiw");
+    oracle("你好😀世界", 0, "w");
+    oracle("你好😀世界", 0, "ww");
+    oracle("你好😀世界", 0, "www");
+    oracle("😀😀", 0, "yiw");
+    oracle("「引用」文字", 0, "w");
+    oracle("「引用」文字", 0, "ww");
+    oracle("「引用」文字", 0, "www");
+    oracle("「引用」文字", 0, "wwww");
+    oracle("你好！！世界", 0, "w");
+    oracle("你好！！世界", 0, "ww");
+    oracle("你好！！世界", 0, "www");
+}
+
+#[test]
+fn vim_oracle_cjk_sentence_keys_keep_their_ascii_rule() {
+    oracle("第一句。第二句。", 0, ")");
+    oracle("第一句。第二句。abc. def", 0, ")");
 }

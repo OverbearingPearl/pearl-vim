@@ -92,9 +92,14 @@ pair (`ds(` and `ds)`), and `cs"'` turns double quotes into single ones.
 halves stay separate in `Query`, so a host reads `prompt`, `text` and
 `replacement()` without guessing where one ends. Empty search writes nothing.
 
-Vim's words are not the plain field's words: `w`, `b` and `e` treat a run of
-letters, digits and underscores as one word and a run of any other non-blank as
-another. `d3w` works as it does there.
+Vim's words are not the plain field's words: `w`, `b` and `e` run the
+classes vim's `charclass()` gives, so the script decides what a word is.
+A run of Han is one word, a run of hiragana, katakana or hangul each is
+another, and letters, digits and underscores -- latin, greek, cyrillic,
+full-width -- are one class together. A run of punctuation, CJK marks
+included, is a word of its own, and the blanks between them are none. So
+`w` on `你好，世界。` stops at `，`, and on `中文abc` it stops where the latin
+begins. `d3w` works as it does there.
 
 `+` and `-` move to the first non-blank of the next and previous line, and
 the pair objects also accept `ib`/`ab` for parentheses and `iB`/`aB` for

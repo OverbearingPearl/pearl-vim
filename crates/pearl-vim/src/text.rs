@@ -441,14 +441,10 @@ pub(crate) fn paragraph_backward(chars: &[char], from: usize) -> usize {
     0
 }
 
+/// A character's vim class. `w`, `b`, `e` and the word objects walk runs of
+/// one class, and the classes are vim's `charclass()`: the script decides.
 pub(crate) fn class(c: char) -> u8 {
-    if c.is_whitespace() {
-        0
-    } else if c.is_alphanumeric() || c == '_' {
-        1
-    } else {
-        2
-    }
+    crate::class::class(c)
 }
 
 pub(crate) fn line_start(chars: &[char], from: usize) -> usize {

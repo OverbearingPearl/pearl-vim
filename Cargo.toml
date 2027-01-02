@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.8"
+version = "0.2.9"
 edition = "2024"
 rust-version = "1.101"
 license = "MIT"
@@ -11,7 +11,7 @@ repository = "https://github.com/OverbearingPearl/pearl-vim"
 authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
-pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.9", rev = "2caefa8c95c5af1677187416fb6285190023f8ed" }
+pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", rev = "dc55a1c16e498ed4a470d518fd38373c1130e08a", version = "0.1.10" }
 unicode-width = "0.2"
 rstest = "0.29"
 

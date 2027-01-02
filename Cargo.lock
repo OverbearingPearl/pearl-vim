@@ -82,12 +82,12 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "pearl-text"
-version = "0.1.9"
-source = "git+https://github.com/OverbearingPearl/pearl-text.git?rev=2caefa8c95c5af1677187416fb6285190023f8ed#2caefa8c95c5af1677187416fb6285190023f8ed"
+version = "0.1.10"
+source = "git+https://github.com/OverbearingPearl/pearl-text.git?rev=dc55a1c16e498ed4a470d518fd38373c1130e08a#dc55a1c16e498ed4a470d518fd38373c1130e08a"
 
 [[package]]
 name = "pearl-vim"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "pearl-text",
  "rstest",
